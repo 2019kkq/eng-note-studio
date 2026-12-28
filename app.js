@@ -45,7 +45,7 @@
     var m = lsGet(LS_MODE); if (m === 'auto' || m === 'copy') state.mode = m;
     try {
       var p = JSON.parse(lsGet(LS_PREFS) || '{}');
-      if (p && (p.design === 'goodnote' || p.design === 'textbook' || p.design === 'cheat')) state.design = p.design;
+      if (p && isDesign(p.design)) state.design = p.design;
       if (p && p.grade) state.grade = normGrade(p.grade, state.grade);
     } catch (e) {}
     try {
@@ -148,8 +148,14 @@
   function designSpec(d) {
     if (d === 'goodnote') return '① 굿노트 모눈종이(손글씨 노트): 파트마다 accent 색을 다르게 하고, 공식은 formula, 개념 묶음은 cards, 예문 변형은 transform, 판별은 tree, 문답은 check로 풍부하게 구성. 섹션마다 check(스스로 확인) 1개 이상. 문장은 짧게 끊어 씀.';
     if (d === 'textbook') return '② 깔끔 교과서 요약: 논리 순서대로 bullets와 table 위주, 핵심 규칙은 formula, 비교는 cards(cols 2), 예시는 example, 섹션 끝에 check 1개. 도식(transform/tree)은 꼭 필요한 곳에만.';
-    return '③ 시험 직전 암기 치트시트: 핵심만 압축해 table(2~3열)과 짧은 bullets 위주. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.';
+    if (d === 'cheat') return '③ 시험 직전 암기 치트시트(시험 10분 전 1초 스캔용): 핵심 키워드·공식·함정만 최대한 압축. 긴 설명 문장·서술형 문단 금지, 예문 해설·긴 보충 설명은 넣지 않음. table(2~3열)과 짧은 bullets 위주, transform·cards는 핵심만 한 줄씩. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.';
+    if (d === 'infographic') return '④ 딥그린 인포그래픽: 섹션마다 흰 카드에 짧은 핵심만 담아 또렷하게. 공식은 formula, 비교·정리는 cards(cols 2)와 table, 순서는 flow, 변형은 transform, 판별은 tree. 카드 warn에는 짧은 TIP 한 줄. 각 섹션에 check 1개.';
+    if (d === 'sage_grammar') return '⑤ 세이지 어법 끝 정리(2단 손글씨 노트): 2단 칼럼에 들어가도록 한 블록을 길게 늘어뜨리지 말고 짧은 bullets·cards·table·tree로 잘게 나눠 배치. 핵심 규칙은 formula, 예외·함정은 짧은 callout이나 warn, 예문 변형은 transform. 각 섹션에 check 1개.';
+    if (d === 'core_point') return '⑥ CORE POINT 2단(2단 손필기): 각 블록은 제목 + 짧은 내용으로 간결하게. 핵심 규칙은 formula, 비교는 table·cards(cols 2), 예외·함정은 짧은 callout·warn·foot, 예문 변형은 transform. 문장은 30자 안팎으로 짧게. 각 섹션에 check 1개, meta.tagline에 이 단원의 1줄 학습 목표(CORE POINT)를 적음.';
+    if (d === 'flowchart') return '⑦ 플로우차트 손필기: 도식 중심 구성 — 판별은 tree, 순서·변환은 transform·flow, 핵심 공식은 formula, 비교는 table·cards. 각 블록 제목은 짧게, formulaNote·foot에는 파란 주석처럼 한 줄 보충만. 각 섹션에 check 1개.';
+    return designSpec('goodnote');
   }
+  function isDesign(d) { return NoteRender.DESIGN_ORDER.indexOf(d) >= 0; }
   var GRADE_KEYS = ['고1', '고2', '고3', '고1~3 전체'];
   var GRADE_SPECS = {
     '고1': '고1 내신·공통영어 수준. 기본 개념·핵심 공식·쉬운 예문 중심. 지나친 심화/대학 문법·과한 예외 배제.',
@@ -787,7 +793,7 @@
       '<ol class="outline">' + (note.sections || []).map(function (s) {
         return '<li><span class="ol-badge">' + esc(s.badge || 'PART') + '</span><span class="ol-title">' + fmt(s.title || '') + '</span>' + (s.titleEn ? '<span class="ol-en">' + esc(s.titleEn) + '</span>' : '') + '</li>';
       }).join('') + '</ol>' +
-      '<p class="hint" style="margin-top:10px">7단계 완성 화면에서 이 노트를 <b>굿노트 / 교과서 / 치트시트</b> 3가지 디자인으로 바로 바꿔 볼 수 있어요.</p>' +
+      '<p class="hint" style="margin-top:10px">7단계 완성 화면에서 이 노트를 <b>굿노트 / 교과서 / 치트시트 / 인포그래픽 / 세이지 / CORE POINT / 플로우차트</b> 7가지 디자인으로 바로 바꿔 볼 수 있어요.</p>' +
       '</div>';
   }
 
@@ -1214,7 +1220,7 @@
     if (!it) return;
     state.note = clone(it.note); state.review1 = it.review1 ? clone(it.review1) : null; state.review2 = it.review2 ? clone(it.review2) : null;
     state.decisions = it.decisions ? clone(it.decisions) : {};
-    state.design = (it.design === 'textbook' || it.design === 'cheat') ? it.design : 'goodnote';
+    state.design = isDesign(it.design) ? it.design : 'goodnote';
     state.grade = normGrade(it.grade, state.grade); state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
     state.conceptText = it.conceptText || state.conceptText; state.sample = false; state.currentId = it.id; state.maxStep = 7; state.apiError = null; state.loading = null;
     closeLibrary(); savePrefs(); goStep(7);

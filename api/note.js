@@ -80,8 +80,13 @@ function normGrade(g) {
 var DESIGNS = {
   goodnote: { name: '굿노트 모눈종이', spec: '① 굿노트 모눈종이(손글씨 노트): 파트마다 accent 색을 다르게 하고, 공식은 formula, 개념 묶음은 cards, 예문 변형은 transform, 판별은 tree, 문답은 check로 풍부하게 구성. 섹션마다 check(스스로 확인) 1개 이상. 문장은 짧게 끊어 씀.' },
   textbook: { name: '깔끔 교과서 요약', spec: '② 깔끔 교과서 요약: 논리 순서대로 bullets와 table 위주, 핵심 규칙은 formula, 비교는 cards(cols 2), 예시는 example, 섹션 끝에 check 1개. 도식(transform/tree)은 꼭 필요한 곳에만.' },
-  cheat: { name: '시험 직전 치트시트', spec: '③ 시험 직전 암기 치트시트: 핵심만 압축해 table(2~3열)과 짧은 bullets 위주. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.' }
+  cheat: { name: '시험 직전 치트시트', spec: '③ 시험 직전 암기 치트시트(시험 10분 전 1초 스캔용): 핵심 키워드·공식·함정만 최대한 압축. 긴 설명 문장·서술형 문단 금지, 예문 해설·긴 보충 설명은 넣지 않음. table(2~3열)과 짧은 bullets 위주, transform·cards는 핵심만 한 줄씩. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.' },
+  infographic: { name: '딥그린 인포그래픽', spec: '④ 딥그린 인포그래픽: 섹션마다 흰 카드에 짧은 핵심만 담아 또렷하게. 공식은 formula, 비교·정리는 cards(cols 2)와 table, 순서는 flow, 변형은 transform, 판별은 tree. 카드 warn에는 짧은 TIP 한 줄. 각 섹션에 check 1개.' },
+  sage_grammar: { name: '세이지 어법 끝 정리', spec: '⑤ 세이지 어법 끝 정리(2단 손글씨 노트): 2단 칼럼에 들어가도록 한 블록을 길게 늘어뜨리지 말고 짧은 bullets·cards·table·tree로 잘게 나눠 배치. 핵심 규칙은 formula, 예외·함정은 짧은 callout이나 warn, 예문 변형은 transform. 각 섹션에 check 1개.' },
+  core_point: { name: 'CORE POINT 2단', spec: '⑥ CORE POINT 2단(2단 손필기): 각 블록은 제목 + 짧은 내용으로 간결하게. 핵심 규칙은 formula, 비교는 table·cards(cols 2), 예외·함정은 짧은 callout·warn·foot, 예문 변형은 transform. 문장은 30자 안팎으로 짧게. 각 섹션에 check 1개, meta.tagline에 이 단원의 1줄 학습 목표(CORE POINT)를 적음.' },
+  flowchart: { name: '플로우차트 손필기', spec: '⑦ 플로우차트 손필기: 도식 중심 구성 — 판별은 tree, 순서·변환은 transform·flow, 핵심 공식은 formula, 비교는 table·cards. 각 블록 제목은 짧게, formulaNote·foot에는 파란 주석처럼 한 줄 보충만. 각 섹션에 check 1개.' }
 };
+function normDesign(d) { return DESIGNS[d] ? d : 'goodnote'; }
 var SEV = { error: '오류', caution: '주의', suggestion: '보완 제안' };
 
 /* ---------------- 프롬프트 조립 (앱의 복붙 프롬프트와 같은 규칙) ---------------- */
@@ -212,7 +217,7 @@ function normImages(arr) {
 function buildPlan(step, body) {
   var unit = cleanStr(body.unit, 80) || '단원 미지정';
   var grade = normGrade(body.grade);
-  var design = DESIGNS[body.design] ? body.design : 'goodnote';
+  var design = normDesign(body.design);
   var conceptText = String(body.conceptText == null ? '' : body.conceptText).slice(0, MAX_CONCEPT);
   var maxOut = MAX_TOKENS[step];
   if (step === 'review1') {
@@ -393,4 +398,4 @@ module.exports = async function handler(req, res) {
 };
 
 /* 테스트용 내보내기 (Vercel 런타임에는 영향 없음) */
-module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, GRADES: GRADES, normGrade: normGrade, DEFAULT_MODEL: DEFAULT_MODEL };
+module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, GRADES: GRADES, normGrade: normGrade, DESIGNS: DESIGNS, normDesign: normDesign, DEFAULT_MODEL: DEFAULT_MODEL };

@@ -1,6 +1,6 @@
 /* ============================================================
    영어 AI 노트 스튜디오 — 앱 UI (밝은 스튜디오 테마)
-   노트 디자인(3종)·인쇄 CSS는 render.js의 NOTE_CSS에 있습니다.
+   노트 디자인(7종)·인쇄 CSS는 render.js의 NOTE_CSS에 있습니다.
    ============================================================ */
 :root{
   --bg:#f4f6fb; --card:#ffffff; --ink:#1b2333; --ink2:#34405a; --sub:#5a6577; --faint:#7b8698;
@@ -146,7 +146,7 @@ h1,h2,h3,h4,p{margin:0}
 .sc-txt span{display:block;font-size:12.5px;color:#7a6a45;line-height:1.55;margin-top:2px}
 
 /* ---------- STEP2 디자인 카드 ---------- */
-.design-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+.design-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .design-card{display:flex;flex-direction:column;gap:10px;text-align:left;background:#fff;border:2px solid var(--line);border-radius:18px;padding:12px 12px 14px;cursor:pointer;transition:.16s;font-family:inherit;color:inherit}
 .design-card:hover{border-color:#b8c6f2;transform:translateY(-2px);box-shadow:0 16px 30px -22px rgba(37,58,130,.5)}
 .design-card.on{border-color:var(--brand);box-shadow:0 0 0 4px rgba(59,91,219,.13),0 16px 30px -22px rgba(37,58,130,.5)}
@@ -327,12 +327,15 @@ h1,h2,h3,h4,p{margin:0}
 }
 
 /* ---------- 반응형 ---------- */
-@media (max-width:1020px){
-  .design-grid{grid-template-columns:1fr;gap:14px}
-  .design-card{flex-direction:row;align-items:stretch;gap:14px;padding:12px}
-  .design-card .thumb{width:168px;flex:none}
-  .design-meta{flex:1;justify-content:center}
+@media (max-width:1100px){
+  .design-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
   .checks{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:860px){
+  .design-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+  .design-card{padding:10px 10px 12px}
+  .dm-name{font-size:13.5px}
+  .design-meta p{font-size:11.5px}
 }
 @media (max-width:760px){
   .topbar-inner{padding:9px 12px;gap:8px 8px;flex-wrap:wrap}
@@ -360,8 +363,16 @@ h1,h2,h3,h4,p{margin:0}
   .seg-grade button{flex:1 1 0;padding:9px 4px;font-size:12.5px}
   .seg-grade button[data-grade="고1~3 전체"]{flex:1.55}
   .grade-desc{max-width:none}
-  .design-card{flex-direction:column;padding:10px 10px 12px}
-  .design-card .thumb{width:100%}
+  .design-card{flex-direction:column;gap:7px;padding:8px 8px 10px;border-radius:14px}
+  .design-card .thumb{width:100%;border-radius:9px}
+  .design-meta{gap:4px}
+  .dm-top{gap:4px}
+  .dm-idx{width:18px;height:18px;font-size:10px}
+  .dm-name{font-size:12.5px}
+  .dm-tag{font-size:8.5px;padding:1px 5px;margin-left:0}
+  .design-meta p{font-size:10.5px;line-height:1.5}
+  .dm-feats{gap:3px}
+  .dm-feats span{font-size:9px;padding:1px 5px}
   .textarea{min-height:190px}
   .textarea.paste{min-height:130px}
   .issue{padding:12px 12px}
