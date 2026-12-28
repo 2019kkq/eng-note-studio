@@ -128,7 +128,7 @@
       subtitle: '필기노트',
       unit: 'Part 1–4 · 동사 형태 & 접속사 → 관계대명사 vs 관계부사',
       subject: '영어 어법',
-      grade: '고1',
+      grade: '고1~3 전체',
       source: '동암고 1학년 · 2026학년도 · 영어 어법 Part 1~4',
       tagline: '손필기 교정 · 기출 함정 · 시험 직전 10초 치트시트'
     },
@@ -499,7 +499,7 @@
       { area: '누락 항목', status: 'ok', detail: 'Part 1~4 핵심 개념, 스스로 확인 문답 5곳, 시험 직전 점검이 모두 들어 있어요.' },
       { area: '앞뒤 용어 일관성', status: 'ok', detail: '‘등위접속사’, ‘V-ing’, ‘목적격보어(O.C)’ 용어가 모든 파트에서 같은 이름으로 쓰였어요.' },
       { area: '예외 누락', status: 'ok', detail: '자동사 V-ing, 4·5형식 수동 p.p., 콤마·전치사 뒤 that 불가, the way how 금지까지 들어 있어요.' },
-      { area: '학년 수준 적합성', status: 'ok', detail: '고1 내신 어법 범위를 넘지 않고, 어려운 예외는 ‘예외’ 배지로 따로 표시했어요.' },
+      { area: '학년 수준 적합성', status: 'ok', detail: '고등 전 범위 통합 기준에 맞춰 기초부터 수능급 예외까지 계층적으로 담고, 어려운 예외는 ‘예외’ 배지로 따로 표시했어요.' },
       { area: '표기 오류', status: 'warn', detail: '예시 문장 마침표 누락 1건과 조사 어색함 1건을 자동 수정했어요.' }
     ],
     issues: [
@@ -514,7 +514,7 @@
 
   window.SAMPLE = {
     unit: 'Part 1~4 · 동사 형태 & 접속사 ~ 수량형 관계사',
-    grade: '고1',
+    grade: '고1~3 전체',
     design: 'goodnote',
     conceptText: conceptText,
     review1: review1,

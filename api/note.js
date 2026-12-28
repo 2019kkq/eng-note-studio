@@ -40,7 +40,7 @@ var NOTE_SCHEMA = [
   '[노트 JSON 스키마 — NoteDoc]',
   '{',
   '  "version": 1,',
-  '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "선택한 학년(고1|고2|고3|고1~3 전체)", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
+  '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "고1~3 전체", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
   '  "corrections": [ { "label": "핵심 수정 한 줄", "sub": "짧은 보충(선택)" } ],  // 3~6개',
   '  "sections": [ { "badge": "PART 1", "title": "섹션 제목", "titleEn": "ENGLISH SUBTITLE(대문자, 선택)", "accent": "sky|mint|rose|lavender|amber", "blocks": [ Block, ... ] } ],',
   '  "final": {',
@@ -65,17 +65,14 @@ var NOTE_SCHEMA = [
   '10. callout — 팁·주의 한 상자: { "type":"callout", "tone":"amber", "label":"제목", "text":"내용" }'
 ].join('\n');
 
+/* 학년을 나누지 않고 항상 고등 전 범위 통합 기준(고1~3 전체)을 쓴다. */
+var UNIFIED_GRADE = '고1~3 전체';
 var GRADES = {
-  '고1': '고1 내신·공통영어 수준. 기본 개념·핵심 공식·쉬운 예문 중심. 지나친 심화/대학 문법·과한 예외 배제.',
-  '고2': '고2 내신·전국연합 모의고사 수준. 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트 포함.',
-  '고3': '고3 수능·평가원 기출 수준. 고난도 함정·특수 구문(도치/생략/혼합/준동사 의미상 차이 등)·정교한 기출형 예문 포함.',
   '고1~3 전체': '고등 전 과정 통합 버전. 고1 기초부터 고2 빈출 변형, 고3 수능급 심화·예외까지 빠짐없이 한 노트에 계층적으로 정리(기초 → 빈출 → 심화 표시 권장).'
 };
 function normGrade(g) {
-  var s = cleanStr(g, 20);
-  if (GRADES[s]) return s;
-  if (/전체/.test(s) || /고1\s*[~\-–]\s*3/.test(s)) return '고1~3 전체';
-  return '고1';
+  /* 예전 호출·저장값('고1'·'고2'·'고3')이 들어와도 오류 없이 통합 기준으로 매핑한다. */
+  return UNIFIED_GRADE;
 }
 var DESIGNS = {
   goodnote: { name: '굿노트 모눈종이', spec: '① 굿노트 모눈종이(손글씨 노트): 파트마다 accent 색을 다르게 하고, 공식은 formula, 개념 묶음은 cards, 예문 변형은 transform, 판별은 tree, 문답은 check로 풍부하게 구성. 섹션마다 check(스스로 확인) 1개 이상. 문장은 짧게 끊어 씀.' },
@@ -153,7 +150,7 @@ function promptGenerate(ctx) {
     '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
     '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
     '- meta.title은 과목명(예: 영어 어법), meta.subtitle는 노트 성격(예: 필기노트), meta.source에는 단원·출처를 적어라.',
-    '- meta.grade에는 선택한 학년 수준을 그대로 적어라(' + ctx.grade + ').',
+    '- meta.grade에는 \'고1~3 전체\'를 그대로 적어라.',
     '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
     '',
     NOTE_SCHEMA,

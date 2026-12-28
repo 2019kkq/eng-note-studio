@@ -27,10 +27,11 @@
 
   var state = {
     mode: 'auto', step: 1, maxStep: 1,
-    unit: '', grade: '고1', conceptText: '', photos: [],
+    unit: '', grade: '고1~3 전체', conceptText: '', photos: [],
     design: 'goodnote', sample: false,
     review1: null, decisions: {}, note: null, review2: null,
     loading: null, apiError: null, copyTab: 'one', zoom: 'fit',
+    confirmCopy: null, inspectOpen: {}, promptOpen: {},
     library: [], currentId: null, autoPlaying: false
   };
 
@@ -94,7 +95,7 @@
         var ok = document.execCommand('copy'); ta.remove();
         if (ok) { done(); return; }
       } catch (e) {}
-      toast('복사가 안 됐어요 — ‘프롬프트 내용 보기’에서 직접 선택해 복사해 주세요');
+      toast('복사가 안 됐어요 — ‘프롬프트 전문 펼쳐 보기’에서 직접 선택해 복사해 주세요');
     };
     if (navigator.clipboard && window.isSecureContext) {
       navigator.clipboard.writeText(text).then(done, fallback);
@@ -117,7 +118,7 @@
     '[노트 JSON 스키마 — NoteDoc]',
     '{',
     '  "version": 1,',
-    '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "선택한 학년(고1|고2|고3|고1~3 전체)", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
+    '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "고1~3 전체", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
     '  "corrections": [ { "label": "핵심 수정 한 줄", "sub": "짧은 보충(선택)" } ],  // 3~6개',
     '  "sections": [',
     '    { "badge": "PART 1", "title": "섹션 제목", "titleEn": "ENGLISH SUBTITLE(대문자, 선택)", "accent": "sky|mint|rose|lavender|amber",',
@@ -156,28 +157,20 @@
     return designSpec('goodnote');
   }
   function isDesign(d) { return NoteRender.DESIGN_ORDER.indexOf(d) >= 0; }
-  var GRADE_KEYS = ['고1', '고2', '고3', '고1~3 전체'];
+  /* 학년을 나누지 않고 항상 고등 전 범위 통합 기준(고1~3 전체)을 쓴다. */
+  var UNIFIED_GRADE = '고1~3 전체';
   var GRADE_SPECS = {
-    '고1': '고1 내신·공통영어 수준. 기본 개념·핵심 공식·쉬운 예문 중심. 지나친 심화/대학 문법·과한 예외 배제.',
-    '고2': '고2 내신·전국연합 모의고사 수준. 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트 포함.',
-    '고3': '고3 수능·평가원 기출 수준. 고난도 함정·특수 구문(도치/생략/혼합/준동사 의미상 차이 등)·정교한 기출형 예문 포함.',
     '고1~3 전체': '고등 전 과정 통합 버전. 고1 기초부터 고2 빈출 변형, 고3 수능급 심화·예외까지 빠짐없이 한 노트에 계층적으로 정리(기초 → 빈출 → 심화 표시 권장).'
   };
   var GRADE_DESC = {
-    '고1': '고1 내신·공통영어 수준 — 기본 개념·핵심 공식·쉬운 예문 중심 (과한 심화·예외는 빼요)',
-    '고2': '고2 내신·전국연합 모의고사 수준 — 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트',
-    '고3': '고3 수능·평가원 기출 수준 — 고난도 함정·특수 구문(도치·생략·혼합·준동사 차이)·기출형 예문',
-    '고1~3 전체': '고1~3 통합 버전 — 고1 기초 → 고2 빈출 변형 → 고3 수능급 심화·예외까지 한 노트에 계층 정리'
+    '고1~3 전체': '고등 전 범위 통합 기준 — 고1 기초 → 고2 빈출 변형 → 고3 수능급 심화·예외까지 한 노트에 계층 정리'
   };
   function normGrade(g, fallback) {
-    var s = String(g == null ? '' : g).trim();
-    if (GRADE_SPECS[s]) return s;
-    if (/전체/.test(s) || /고1\s*[~\-–]\s*3/.test(s)) return '고1~3 전체';
-    if (s === '고1' || s === '고2' || s === '고3') return s;
-    return fallback || '고1';
+    /* 예전 localStorage의 '고1'·'고2'·'고3' 값이 들어와도 오류 없이 통합 기준으로 매핑한다. */
+    return UNIFIED_GRADE;
   }
-  function gradeSpec(g) { return GRADE_SPECS[normGrade(g)]; }
-  function gradeDesc(g) { return GRADE_DESC[normGrade(g)]; }
+  function gradeSpec(g) { return GRADE_SPECS[UNIFIED_GRADE]; }
+  function gradeDesc(g) { return GRADE_DESC[UNIFIED_GRADE]; }
 
   function unitLabel() { return state.unit.trim() || '단원 미지정'; }
 
@@ -254,7 +247,7 @@
       '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
       '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
       '- meta.title은 과목명(예: 영어 어법), meta.subtitle는 노트 성격(예: 필기노트), meta.source에는 단원·출처를 적어라.',
-      '- meta.grade에는 선택한 학년 수준을 그대로 적어라(' + state.grade + ').',
+      '- meta.grade에는 \'고1~3 전체\'를 그대로 적어라.',
       '',
       NOTE_SCHEMA,
       '',
@@ -550,22 +543,18 @@
   function updateCount() { $('#conceptCount').textContent = state.conceptText.length.toLocaleString() + '자'; }
 
   function syncGrade() {
-    $$('#gradeSeg button').forEach(function (b) {
-      var on = b.dataset.grade === state.grade;
-      b.classList.toggle('on', on);
-      b.setAttribute('aria-pressed', String(on));
-    });
-    var d = $('#gradeDesc');
-    if (d) d.textContent = gradeDesc(state.grade);
+    state.grade = UNIFIED_GRADE;
   }
 
   function resetFromConcept() {
     state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
+    state.confirmCopy = null; state.inspectOpen = {};
     state.maxStep = Math.min(state.maxStep, 1);
     renderStepper();
   }
   function resetFromDesign() {
     state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
+    state.confirmCopy = null;
     state.maxStep = Math.min(state.maxStep, state.review1 ? 4 : 2);
     renderStepper();
   }
@@ -623,9 +612,11 @@
     opts = opts || {};
     if (n < 1 || n > 7 || n > state.maxStep) return;
     if (!opts.fromPlay) { state.autoPlaying = false; updatePlayBtn(); }
+    state.confirmCopy = null;
     state.step = n;
     render();
     if (!opts.keepScroll) window.scrollTo(0, 0);
+    if (n !== 3) state.inspectOpen = {};
     if (n === 3 && state.sample && !state.review1 && !state.loading) setTimeout(function () { runSampleReview1(); }, 80);
     if (n === 5 && state.sample && !state.note && !state.loading) setTimeout(function () { runSampleGenerate(); }, 80);
     if (n === 6 && state.sample && !state.review2 && !state.loading) setTimeout(function () { runSampleReview2(); }, 80);
@@ -688,6 +679,285 @@
     return c;
   }
 
+  /* ---------- 복사 전 확인 카드 · 🔎 프롬프트 검사 (모드 B) ---------- */
+  var COPY_PANELS = {
+    one: { kind: 'oneshot', boxId: 'pcOneShot', copyId: 'copyOneShot', hintId: 'promptOneShotLen', preId: 'promptOneShot', label: '📋 프롬프트 복사', okMsg: '📋 한 번에 생성 프롬프트를 복사했어요' },
+    r1: { kind: 'review1', boxId: 'pcR1', copyId: 'copyR1', hintId: 'promptR1Len', preId: 'promptR1', label: '📋 1차 검토 프롬프트 복사', okMsg: '📋 1차 검토 프롬프트를 복사했어요' },
+    gen: { kind: 'generate', boxId: 'pcGen', copyId: 'copyGen', hintId: 'promptGenLen', preId: 'promptGen', label: '📋 노트 작성 프롬프트 복사', okMsg: '📋 노트 작성 프롬프트를 복사했어요' },
+    r2: { kind: 'review2', boxId: 'pcR2', copyId: 'copyR2', hintId: 'promptR2Len', preId: 'promptR2', label: '📋 2차 검토 프롬프트 복사', okMsg: '📋 2차 검토 프롬프트를 복사했어요' }
+  };
+  var REVIEW2_NO_NOTE = '노트가 아직 없어요 — 5단계에서 노트를 먼저 만들어 주세요.';
+
+  function cleanConcept() { return String(state.conceptText || '').replace(/\r/g, '').trim(); }
+
+  function firstLinePreview(text, max) {
+    var lines = String(text || '').replace(/\r/g, '').split('\n');
+    var first = '';
+    for (var i = 0; i < lines.length; i++) {
+      var t = lines[i].replace(/\s+/g, ' ').trim();
+      if (t) { first = t; break; }
+    }
+    if (first.length > max) first = first.slice(0, max) + '…';
+    return first;
+  }
+
+  function precopyStatus(kind) {
+    var unit = state.unit.trim();
+    var raw = cleanConcept();
+    var noTitle = !unit;
+    var tooShort = raw.length < 30;
+    var noNote = kind === 'review2' && !state.note;
+    return { ready: !noTitle && !tooShort && !noNote, noTitle: noTitle, tooShort: tooShort, noNote: noNote, len: raw.length, unit: unit };
+  }
+
+  function confirmCopyMsg(st) {
+    var head;
+    if (st.noTitle && st.tooShort) head = '단원명이 비어 있고 개념이 너무 짧아요 (' + st.len + '자)';
+    else if (st.noTitle) head = '단원명이 비어 있어요';
+    else if (st.tooShort) head = '개념이 너무 짧아요 (' + st.len + '자)';
+    else if (st.noNote) head = '노트가 아직 없어요';
+    else return '';
+    return head + ' — 그래도 복사할까요?';
+  }
+
+  /* 프롬프트 문자열을 실제로 넣어서 7가지를 점검한다 — kind: oneshot | review1 | generate | review2 */
+  function inspectPrompt(promptText, kind) {
+    var text = String(promptText == null ? '' : promptText);
+    var items = [];
+    var push = function (label, status, detail) { items.push({ label: label, status: status, detail: detail }); };
+    var unit = state.unit.trim();
+    var conceptRaw = String(state.conceptText || '').replace(/\r/g, '');
+    var raw = conceptRaw.trim();
+
+    /* 1. 단원명 포함 */
+    if (!unit) push('단원명 포함', 'warn', '단원명이 비어 있어요 — 1단계에서 입력 권장');
+    else if (text.indexOf(unit) >= 0) push('단원명 포함', 'pass', '“' + unit + '” 포함');
+    else push('단원명 포함', 'fail', '프롬프트에 단원명이 들어 있지 않아요');
+
+    /* 2. 학년 수준 기준 포함 — 학년을 나누지 않고 항상 고1~3 전체(고등 전 범위 통합) 기준을 검사한다 */
+    var grade = UNIFIED_GRADE;
+    var specHead = gradeSpec(grade).slice(0, 12);
+    var hasGrade = text.indexOf(grade) >= 0;
+    var hasSpec = text.indexOf(specHead) >= 0;
+    if (hasGrade && hasSpec) push('학년 수준 기준 포함', 'pass', '고1~3 전체(고등 전 범위 통합) 기준·지시문 포함');
+    else if (hasGrade) push('학년 수준 기준 포함', 'warn', '고1~3 전체 라벨은 있지만 고등 전 범위 통합 지시문이 빠져 있어요');
+    else push('학년 수준 기준 포함', 'fail', '고1~3 전체(고등 전 범위 통합) 기준이 프롬프트에 없어요');
+
+    /* 3. 선택 디자인 지시 포함 */
+    var dName = NoteRender.DESIGN_NAMES[state.design];
+    var dSpec = designSpec(state.design);
+    var hasDName = text.indexOf(dName) >= 0;
+    if (kind === 'review1') push('선택 디자인 지시 포함', 'na', '1차 검토 프롬프트에는 디자인 지시가 필요 없어요');
+    else if (kind === 'review2') {
+      if (hasDName) push('선택 디자인 지시 포함', 'pass', dName + ' 포함');
+      else push('선택 디자인 지시 포함', 'fail', '선택 디자인(' + dName + ')이 프롬프트에 없어요');
+    } else {
+      var hasDSpec = text.indexOf(dSpec.slice(0, 18)) >= 0;
+      if (hasDName && hasDSpec) push('선택 디자인 지시 포함', 'pass', dName + ' 지시 포함');
+      else if (hasDName) push('선택 디자인 지시 포함', 'warn', '디자인 이름은 있지만 구조 지시가 빠져 있어요');
+      else push('선택 디자인 지시 포함', 'fail', '선택 디자인(' + dName + ') 지시가 없어요');
+    }
+
+    /* 4. 개념 원문 포함 */
+    if (kind === 'review2') {
+      var nj = state.note ? JSON.stringify(state.note) : '';
+      var njProbe = nj.slice(0, 60);
+      if (nj && njProbe && text.indexOf(njProbe) >= 0) push('개념 원문 포함', 'pass', '노트 JSON 포함 (' + ((state.note.sections || []).length) + '파트)');
+      else push('개념 원문 포함', 'fail', '노트 JSON이 프롬프트에 없어요 — 5단계에서 노트를 먼저 만들어 주세요');
+    } else if (!raw) {
+      push('개념 원문 포함', 'fail', '개념 원문이 비어 있어요 — 1단계에서 개념을 붙여넣어 주세요');
+    } else if (raw.length < 30) {
+      push('개념 원문 포함', 'warn', '개념이 너무 짧아요 (' + raw.length + '자) — 30자 이상 권장');
+    } else {
+      var probe = String(state.conceptText || '').slice(0, 18000).trim().slice(0, 40);
+      if (probe && text.indexOf(probe) >= 0) push('개념 원문 포함', 'pass', raw.length.toLocaleString() + '자 원문 포함');
+      else push('개념 원문 포함', 'fail', '프롬프트에 개념 원문이 들어 있지 않아요');
+    }
+
+    /* 5. JSON 출력 형식 규칙 */
+    var reqMap = {
+      oneshot: ['"review1"', '"note"', '"review2"', '"sections"', '"issues"', '"meta"'],
+      review1: ['"summary"', '"issues"', '"severity"', '"corrected"', '"evidence"'],
+      generate: ['"sections"', '"meta"', '"final"', '"corrections"', '"cheatRows"', '"ox"', '"checklist"'],
+      review2: ['"verdict"', '"score"', '"checks"', '"issues"', '"autoFixes"', '"note"']
+    };
+    var req = reqMap[kind] || reqMap.oneshot;
+    var missing = req.filter(function (k) { return text.indexOf(k) < 0; });
+    var hasRule = text.indexOf('[필수 규칙]') >= 0 && text.indexOf('JSON 객체 하나만') >= 0;
+    if (missing.length) push('JSON 출력 형식 규칙', 'fail', '스키마 키 누락: ' + missing.join(', '));
+    else if (!hasRule) push('JSON 출력 형식 규칙', 'warn', 'JSON 전용 출력 규칙([필수 규칙])이 빠져 있어요');
+    else push('JSON 출력 형식 규칙', 'pass', '스키마 키 ' + req.length + '개 · JSON 전용 규칙 확인');
+
+    /* 6. 결정 사항 반영 */
+    if (kind === 'generate') {
+      var d = decisionPayload();
+      var hasAcc = text.indexOf('(2) 사용자가 반영하기로 한 수정') >= 0;
+      var hasIgn = text.indexOf("(3) 사용자가 '무시하고 유지'로 정한 항목") >= 0;
+      var ok = hasAcc && hasIgn;
+      if (ok && d.accepted.length) ok = text.indexOf(d.accepted[0].title) >= 0;
+      if (ok && d.ignored.length) ok = text.indexOf(d.ignored[0].title) >= 0;
+      if (ok) push('결정 사항 반영', 'pass', '수정 반영 ' + d.accepted.length + ' · 원문 유지 ' + d.ignored.length + ' 확인');
+      else push('결정 사항 반영', 'fail', '반영/유지 결정이 프롬프트에 제대로 들어가지 않았어요');
+    } else if (kind === 'review1') push('결정 사항 반영', 'na', '1차 검토 전이라 결정 사항이 없어요');
+    else if (kind === 'oneshot') push('결정 사항 반영', 'na', '한 번에 생성은 AI가 1차 검토 수정을 모두 반영해요');
+    else push('결정 사항 반영', 'na', '2차 검토는 완성된 노트를 검사해요');
+
+    /* 7. 길이·절단 점검 */
+    var L = text.length;
+    if (raw.length > 18000) push('길이·절단 점검', 'warn', '원문 ' + raw.length.toLocaleString() + '자가 18,000자에서 잘려 일부만 포함돼요 (프롬프트 ' + L.toLocaleString() + '자)');
+    else if (L > 25000) push('길이·절단 점검', 'warn', '프롬프트가 아주 길어요 (' + L.toLocaleString() + '자) — 무료 웹 채팅 입력 한도를 확인하세요');
+    else if (L < 400) push('길이·절단 점검', 'warn', '프롬프트가 비정상적으로 짧아요 (' + L.toLocaleString() + '자)');
+    else push('길이·절단 점검', 'pass', L.toLocaleString() + '자 — 길이 적정');
+
+    var applicable = items.filter(function (it) { return it.status !== 'na'; });
+    var passN = items.filter(function (it) { return it.status === 'pass'; }).length;
+    var warnN = items.filter(function (it) { return it.status === 'warn'; }).length;
+    var failN = items.filter(function (it) { return it.status === 'fail'; }).length;
+    return {
+      items: items, pass: passN, warn: warnN, fail: failN, na: items.length - applicable.length,
+      total: applicable.length, level: failN ? 'bad' : (warnN ? 'warn' : 'ok')
+    };
+  }
+
+  function pcRow(label, valueHtml, opts) {
+    opts = opts || {};
+    return '<div class="pc-item' + (opts.warn ? ' warn' : '') + (opts.wide ? ' wide' : '') + '">' +
+      '<span class="pc-k">' + esc(label) + '</span><span class="pc-v">' + valueHtml + '</span></div>';
+  }
+
+  function precopyHtml(kind, panel, promptText) {
+    promptText = String(promptText == null ? '' : promptText);
+    var p = COPY_PANELS[panel];
+    var st = precopyStatus(kind);
+    var raw = cleanConcept();
+    var first = firstLinePreview(state.conceptText, 28);
+    var rows = [];
+
+    if (st.noTitle) rows.push(pcRow('단원명', '단원명 비어 있음 — 1단계에서 입력 권장', { warn: true, wide: true }));
+    else rows.push(pcRow('단원명', esc(st.unit), { wide: true }));
+
+    rows.push(pcRow('학년 수준', esc(state.grade)));
+    rows.push(pcRow('선택 디자인', esc(NoteRender.DESIGN_NAMES[state.design])));
+
+    if (!raw) {
+      rows.push(pcRow('원문 분량·첫 줄', '0자 · <span class="pc-warn-txt">⚠️ 개념이 너무 짧아요 — 1단계에서 개념을 붙여넣어 주세요</span>', { warn: true, wide: true }));
+    } else if (st.tooShort) {
+      rows.push(pcRow('원문 분량·첫 줄', esc(raw.length + '자') + ' · “' + esc(first) + '” <span class="pc-warn-txt">⚠️ 개념이 너무 짧아요 — 30자 이상 입력 권장</span>', { warn: true, wide: true }));
+    } else {
+      rows.push(pcRow('원문 분량·첫 줄', esc(raw.length.toLocaleString() + '자') + ' · “' + esc(first) + '”', { wide: true }));
+    }
+
+    if (kind === 'generate') {
+      var d = decisionPayload();
+      rows.push(pcRow('반영/유지 결정', '수정 반영 ' + d.accepted.length + ' · 원문 유지 ' + d.ignored.length));
+    }
+    if (kind === 'review2' && !state.note) rows.push(pcRow('노트 상태', '노트가 아직 없어요 — 5단계에서 노트를 먼저 만들어 주세요', { warn: true, wide: true }));
+
+    rows.push(pcRow('프롬프트 글자 수', '총 ' + promptText.length.toLocaleString() + '자'));
+
+    var out = '<div class="pc-head"><span class="pc-title">🔍 프롬프트 복사 전 확인</span>' +
+      '<span class="pc-badge ' + (st.ready ? 'ready">✅ 준비 완료' : 'warn">⚠️ 확인 필요') + '</span></div>' +
+      '<div class="pc-grid">' + rows.join('') + '</div>';
+
+    out += '<div class="prompt-actions pc-actions">' +
+      '<button type="button" class="btn primary small" id="' + p.copyId + '" data-copy="' + panel + '">' + esc(p.label) + '</button>' +
+      '<button type="button" class="btn ghost small pc-inspect-btn" data-pc-inspect="' + panel + '" title="단축키: Alt+I">🔎 프롬프트 검사</button>' +
+      '<span class="hint" id="' + p.hintId + '">약 ' + promptText.length.toLocaleString() + '자</span>' +
+      '</div>';
+
+    if (state.confirmCopy === panel && !st.ready) {
+      out += '<div class="pc-confirm" role="alert">' +
+        '<div class="pc-confirm-msg">⚠️ ' + esc(confirmCopyMsg(st)) + '</div>' +
+        '<div class="pc-confirm-actions">' +
+        '<button type="button" class="btn primary small" data-pc-confirm="' + panel + '">그대로 복사</button>' +
+        '<button type="button" class="btn ghost small" data-pc-goto="1">1단계로 가기</button>' +
+        '<button type="button" class="icon-btn pc-confirm-x" data-pc-cancel="' + panel + '" aria-label="확인 배너 닫기">✕</button>' +
+        '</div></div>';
+    }
+
+    if (state.inspectOpen && state.inspectOpen[panel]) {
+      var rep = inspectPrompt(promptText, kind);
+      var badgeTxt = { pass: '✅ 통과', warn: '⚠️ 주의', fail: '❌ 누락', na: '– 해당 없음' };
+      out += '<div class="pc-report" data-pc-report="' + panel + '">' +
+        '<div class="pc-report-head"><span class="pc-report-title">점검 결과</span>' +
+        '<span class="pc-pill ' + rep.level + '">통과 ' + rep.pass + '/' + rep.total + '</span>' +
+        '<span class="pc-report-counts">' + (rep.warn ? '주의 ' + rep.warn + ' · ' : '') + (rep.fail ? '누락 ' + rep.fail + ' · ' : '') + '총 ' + rep.items.length + '항목</span></div>' +
+        '<ul class="pc-check-list">' + rep.items.map(function (it) {
+          return '<li class="pc-check ' + it.status + '">' +
+            '<span class="pc-check-badge ' + it.status + '">' + badgeTxt[it.status] + '</span>' +
+            '<span class="pc-check-label">' + esc(it.label) + '</span>' +
+            '<span class="pc-check-detail">' + esc(it.detail) + '</span></li>';
+        }).join('') + '</ul></div>';
+    }
+
+    var open = !!(state.promptOpen && state.promptOpen[panel]);
+    out += '<div class="pc-foot"><span class="hint">복사되는 건 위 프롬프트 전문 그대로예요.</span>' +
+      '<button type="button" class="pc-toggle" data-pc-toggle="' + panel + '" aria-expanded="' + (open ? 'true' : 'false') + '">' +
+      (open ? '프롬프트 전문 접기 ▴' : '프롬프트 전문 펼쳐 보기 ▾') + '</button></div>' +
+      '<pre class="prompt-pre pc-pre" id="' + p.preId + '"' + (open ? '' : ' hidden') + '>' + esc(promptText) + '</pre>';
+
+    return out;
+  }
+
+  function renderPrecopy(panel, kind, promptText) {
+    var p = COPY_PANELS[panel]; if (!p) return;
+    var el = $('#' + p.boxId); if (!el) return;
+    var st = precopyStatus(kind);
+    el.className = 'precopy ' + (st.ready ? 'ready' : 'warn');
+    el.innerHTML = precopyHtml(kind, panel, promptText);
+  }
+
+  function promptForPanel(panel) {
+    if (panel === 'one') return buildOneShotPrompt();
+    if (panel === 'r1') return buildReview1Prompt();
+    if (panel === 'gen') return buildGeneratePrompt();
+    if (panel === 'r2') return state.note ? buildReview2Prompt() : REVIEW2_NO_NOTE;
+    return '';
+  }
+
+  function scrollToSelector(sel) {
+    try { var el = document.querySelector(sel); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+
+  function handleCopyClick(panel) {
+    var p = COPY_PANELS[panel]; if (!p) return;
+    var st = precopyStatus(p.kind);
+    if (st.ready) {
+      var hadConfirm = state.confirmCopy;
+      state.confirmCopy = null;
+      if (hadConfirm) render();
+      copyText(promptForPanel(panel), p.okMsg);
+      return;
+    }
+    if (state.confirmCopy === panel) { doCopyPanel(panel); return; }
+    state.confirmCopy = panel;
+    render();
+    scrollToSelector('[data-pc-confirm="' + panel + '"]');
+  }
+
+  function doCopyPanel(panel) {
+    var p = COPY_PANELS[panel]; if (!p) return;
+    state.confirmCopy = null;
+    copyText(promptForPanel(panel), p.okMsg);
+    render();
+  }
+
+  function runInspectPanel(panel) {
+    if (!COPY_PANELS[panel]) return;
+    state.inspectOpen = state.inspectOpen || {};
+    state.inspectOpen[panel] = true;
+    render();
+    scrollToSelector('[data-pc-report="' + panel + '"]');
+  }
+
+  function togglePromptPanel(panel) {
+    var p = COPY_PANELS[panel]; if (!p) return;
+    state.promptOpen = state.promptOpen || {};
+    state.promptOpen[panel] = !state.promptOpen[panel];
+    render();
+    if (state.promptOpen[panel]) scrollToSelector('#' + p.preId);
+  }
+
   /* ---------- STEP 3 ---------- */
   function review1ResultHtml(r) {
     var issues = r.issues || []; var c = sevCounts(issues);
@@ -709,8 +979,8 @@
     $('#s3Summary').innerHTML = summaryChips();
 
     var pOne = buildOneShotPrompt(), pR1 = buildReview1Prompt();
-    $('#promptOneShot').textContent = pOne; $('#promptOneShotLen').textContent = '약 ' + pOne.length.toLocaleString() + '자';
-    $('#promptR1').textContent = pR1; $('#promptR1Len').textContent = '약 ' + pR1.length.toLocaleString() + '자';
+    renderPrecopy('one', 'oneshot', pOne);
+    renderPrecopy('r1', 'review1', pR1);
     $('#copyTabOne').classList.toggle('on', state.copyTab === 'one');
     $('#copyTabStep').classList.toggle('on', state.copyTab === 'step');
     $('#s3OnePanel').hidden = state.copyTab !== 'one';
@@ -804,7 +1074,7 @@
     $('#s5Summary').innerHTML = summaryChips() + '<span class="chip">✔ 반영 <b>' + d.accepted.length + '</b>건</span><span class="chip">무시 <b>' + d.ignored.length + '</b>건</span>';
 
     var pGen = buildGeneratePrompt();
-    $('#promptGen').textContent = pGen; $('#promptGenLen').textContent = '약 ' + pGen.length.toLocaleString() + '자';
+    renderPrecopy('gen', 'generate', pGen);
     $('#s5OneNote').innerHTML = state.note ? '한 번에 생성에서 받은 노트가 이미 있어요 — 그대로 6단계로 넘어가거나, 아래에서 다시 받은 노트로 바꿀 수 있어요.' : '';
 
     var st = '';
@@ -858,8 +1128,8 @@
   function renderStep6() {
     $('#s6Auto').hidden = !(!state.sample && state.mode === 'auto');
     $('#s6Copy').hidden = !(!state.sample && state.mode === 'copy');
-    var pR2 = state.note ? buildReview2Prompt() : '노트가 아직 없어요 — 5단계에서 노트를 먼저 만들어 주세요.';
-    $('#promptR2').textContent = pR2; $('#promptR2Len').textContent = state.note ? ('약 ' + pR2.length.toLocaleString() + '자') : '';
+    var pR2 = state.note ? buildReview2Prompt() : REVIEW2_NO_NOTE;
+    renderPrecopy('r2', 'review2', pR2);
 
     var st = '';
     if (state.loading === 'review2') st = loadingHtml('2차 전체 검토 중…', '누락 항목 · 용어 일관성 · 예외 · 학년 수준 · 표기를 다시 확인하고 있어요');
@@ -1052,7 +1322,7 @@
      ============================================================ */
   function applySampleInputs() {
     state.sample = true;
-    state.unit = SAMPLE.unit; state.grade = SAMPLE.grade; state.design = SAMPLE.design;
+    state.unit = SAMPLE.unit; state.grade = normGrade(SAMPLE.grade, state.grade); state.design = SAMPLE.design;
     state.conceptText = SAMPLE.conceptText; state.photos = [];
     $('#unitInput').value = state.unit; $('#conceptInput').value = state.conceptText; $('#txtName').textContent = '';
     updateCount(); syncGrade(); renderPhotos();
@@ -1061,6 +1331,7 @@
     applySampleInputs();
     state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
     state.apiError = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     state.maxStep = Math.max(state.maxStep, 2);
     state.step = 1; render(); window.scrollTo(0, 0);
     toast('✨ 샘플 데이터를 불러왔어요 — ‘다음’을 누르면 7단계가 차례로 진행돼요');
@@ -1068,6 +1339,7 @@
   function exitSample() {
     state.sample = false; state.autoPlaying = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
     state.apiError = null; state.loading = null; state.currentId = null; state.maxStep = 1; state.step = 1;
+    state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     render(); window.scrollTo(0, 0);
     toast('샘플 모드를 껐어요 — 입력은 그대로 두었으니 직접 고쳐 써도 돼요');
   }
@@ -1247,6 +1519,7 @@
       if (n2.ok) { r2 = n2.value; if (r2.note) noteVal = r2.note; }
     }
     state.sample = false; state.review1 = r1.value; state.decisions = {};
+    state.confirmCopy = null;
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = noteVal; state.review2 = r2; state.currentId = null; state.apiError = null;
     state.maxStep = Math.max(state.maxStep, r2 ? 7 : 6);
@@ -1261,6 +1534,7 @@
     var r1 = normalizeReview1(parsed.value);
     if (!r1.ok) return showJsonError(el, { message: r1.error });
     state.sample = false; state.review1 = r1.value; state.decisions = {};
+    state.confirmCopy = null;
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = null; state.review2 = null; state.currentId = null; state.apiError = null;
     state.maxStep = Math.max(state.maxStep, 4);
@@ -1273,7 +1547,7 @@
     if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
     var nn = normalizeNote(parsed.value);
     if (!nn.ok) return showJsonError(el, { message: nn.error });
-    state.sample = false; state.note = nn.value; state.review2 = null; state.currentId = null; state.apiError = null;
+    state.sample = false; state.note = nn.value; state.review2 = null; state.confirmCopy = null; state.currentId = null; state.apiError = null;
     state.maxStep = Math.max(state.maxStep, 6);
     render();
     var c = NoteRender.countNote(state.note);
@@ -1287,6 +1561,7 @@
     if (!n2.ok) return showJsonError(el, { message: n2.error });
     state.sample = false; state.review2 = n2.value;
     if (n2.value.note) state.note = n2.value.note;
+    state.confirmCopy = null;
     state.currentId = null; state.apiError = null;
     state.maxStep = Math.max(state.maxStep, 7);
     render();
@@ -1328,13 +1603,20 @@
       var b = e.target.closest('.mode-btn'); if (!b) return;
       var mode = b.dataset.mode;
       if (state.mode === mode) return;
-      state.mode = mode; state.apiError = null; savePrefs(); render();
+      state.mode = mode; state.apiError = null; state.confirmCopy = null; state.inspectOpen = {}; savePrefs(); render();
       toast(mode === 'auto' ? '⚡ 자동 AI 모드 — Vercel + Gemini로 3·5·6단계를 자동 실행해요' : '📋 복붙 AI 모드(0원) — 프롬프트를 복사해 최상급 AI에 붙여넣어요');
     });
     $('#libBtn').addEventListener('click', openLibrary);
     $('#libClose').addEventListener('click', closeLibrary);
     $('#libModal').addEventListener('click', function (e) { if (e.target.dataset.close) closeLibrary(); });
-    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !$('#libModal').hidden) closeLibrary(); });
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('#libModal').hidden) { closeLibrary(); return; }
+      if (e.altKey && (e.code === 'KeyI' || e.key === 'i' || e.key === 'I')) {
+        if (state.mode !== 'copy' || state.sample) return;
+        var panel = state.step === 3 ? (state.copyTab === 'step' ? 'r1' : 'one') : state.step === 5 ? 'gen' : state.step === 6 ? 'r2' : null;
+        if (panel) { e.preventDefault(); runInspectPanel(panel); }
+      }
+    });
 
     /* 스텝퍼 */
     $('#stepper').addEventListener('click', function (e) {
@@ -1346,11 +1628,6 @@
     /* STEP 1 */
     $('#unitInput').addEventListener('input', function (e) { state.unit = e.target.value; onConceptEdited(); });
     $('#conceptInput').addEventListener('input', function (e) { state.conceptText = e.target.value; updateCount(); onConceptEdited(); });
-    $('#gradeSeg').addEventListener('click', function (e) {
-      var b = e.target.closest('button[data-grade]'); if (!b) return;
-      if (state.grade === b.dataset.grade) return;
-      state.grade = b.dataset.grade; syncGrade(); savePrefs(); onConceptEdited();
-    });
     $('#txtFile').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0]; e.target.value = '';
       if (!f) return;
@@ -1411,10 +1688,8 @@
 
     /* STEP 3 */
     $('#s3RunBtn').addEventListener('click', runAutoReview1);
-    $('#copyTabOne').addEventListener('click', function () { state.copyTab = 'one'; renderStep3(); });
-    $('#copyTabStep').addEventListener('click', function () { state.copyTab = 'step'; renderStep3(); });
-    $('#copyOneShot').addEventListener('click', function () { copyText(buildOneShotPrompt(), '📋 한 번에 생성 프롬프트를 복사했어요'); });
-    $('#copyR1').addEventListener('click', function () { copyText(buildReview1Prompt(), '📋 1차 검토 프롬프트를 복사했어요'); });
+    $('#copyTabOne').addEventListener('click', function () { state.copyTab = 'one'; state.confirmCopy = null; renderStep3(); });
+    $('#copyTabStep').addEventListener('click', function () { state.copyTab = 'step'; state.confirmCopy = null; renderStep3(); });
     $('#applyOneShot').addEventListener('click', applyOneShot);
     $('#applyR1').addEventListener('click', applyReview1);
     $('#backTo2').addEventListener('click', function () { goStep(2); });
@@ -1441,14 +1716,12 @@
 
     /* STEP 5 */
     $('#s5RunBtn').addEventListener('click', runAutoGenerate);
-    $('#copyGen').addEventListener('click', function () { copyText(buildGeneratePrompt(), '📋 노트 작성 프롬프트를 복사했어요'); });
     $('#applyNote').addEventListener('click', applyNote);
     $('#backTo4').addEventListener('click', function () { goStep(4); });
     $('#toStep6').addEventListener('click', function () { if (!state.note) return; state.maxStep = Math.max(state.maxStep, 6); goStep(6); });
 
     /* STEP 6 */
     $('#s6RunBtn').addEventListener('click', runAutoReview2);
-    $('#copyR2').addEventListener('click', function () { copyText(buildReview2Prompt(), '📋 2차 검토 프롬프트를 복사했어요'); });
     $('#applyR2').addEventListener('click', applyReview2);
     $('#backTo5').addEventListener('click', function () { goStep(5); });
     $('#toStep7').addEventListener('click', function () { if (!state.note) return; enterStep7(); });
@@ -1473,8 +1746,20 @@
     $('#backTo6').addEventListener('click', function () { goStep(6); });
     $('#newNoteBtn').addEventListener('click', resetAll);
 
-    /* 동적 버튼 (안내 카드 · 보관함) */
+    /* 동적 버튼 (복사 전 확인 카드 · 안내 카드 · 보관함) */
     document.addEventListener('click', function (e) {
+      var cpBtn = e.target.closest('[data-copy]');
+      if (cpBtn) { handleCopyClick(cpBtn.dataset.copy); return; }
+      var insBtn = e.target.closest('[data-pc-inspect]');
+      if (insBtn) { runInspectPanel(insBtn.dataset.pcInspect); return; }
+      var togBtn = e.target.closest('[data-pc-toggle]');
+      if (togBtn) { togglePromptPanel(togBtn.dataset.pcToggle); return; }
+      var cfBtn = e.target.closest('[data-pc-confirm]');
+      if (cfBtn) { doCopyPanel(cfBtn.dataset.pcConfirm); return; }
+      var goBtn = e.target.closest('[data-pc-goto]');
+      if (goBtn) { state.confirmCopy = null; goStep(+goBtn.dataset.pcGoto || 1); return; }
+      var cnBtn = e.target.closest('[data-pc-cancel]');
+      if (cnBtn) { state.confirmCopy = null; render(); return; }
       var a = e.target.closest('[data-action]');
       if (a) {
         var act = a.dataset.action;
@@ -1513,6 +1798,7 @@
   function resetAll() {
     state.step = 1; state.maxStep = 1; state.sample = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
     state.apiError = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     state.unit = ''; state.conceptText = ''; state.photos = [];
     $('#unitInput').value = ''; $('#conceptInput').value = ''; $('#txtName').textContent = '';
     updateCount(); renderPhotos(); render(); window.scrollTo(0, 0);
@@ -1537,5 +1823,5 @@
   else init();
 
   /* 테스트·디버그용 (읽기 전용 노출) */
-  window.EngNoteStudio = { state: state, _internal: { tryParseJson: tryParseJson, normalizeReview1: normalizeReview1, normalizeNote: normalizeNote, normalizeReview2: normalizeReview2, buildSheet: NoteRender.buildSheet } };
+  window.EngNoteStudio = { state: state, _internal: { tryParseJson: tryParseJson, normalizeReview1: normalizeReview1, normalizeNote: normalizeNote, normalizeReview2: normalizeReview2, buildSheet: NoteRender.buildSheet, inspectPrompt: inspectPrompt, precopyStatus: precopyStatus } };
 })();

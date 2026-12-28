@@ -69,18 +69,8 @@
 
       <div class="form-grid">
         <div class="field">
-          <label class="lbl" for="unitInput">단원명</label>
+          <div class="lbl-row"><label class="lbl" for="unitInput">단원명</label><span class="grade-pill" title="학년을 나누지 않고 고등 전 범위를 한 노트에 통합해요">🎓 고등 전 범위 통합 기준</span></div>
           <input class="input" id="unitInput" type="text" maxlength="80" placeholder="예) Part 1~4 · 동사 형태 &amp; 접속사" autocomplete="off">
-        </div>
-        <div class="field field-grade">
-          <span class="lbl" id="gradeLbl">학년 수준</span>
-          <div class="seg seg-grade" id="gradeSeg" role="group" aria-labelledby="gradeLbl">
-            <button type="button" data-grade="고1" aria-pressed="true">고1</button>
-            <button type="button" data-grade="고2" aria-pressed="false">고2</button>
-            <button type="button" data-grade="고3" aria-pressed="false">고3</button>
-            <button type="button" data-grade="고1~3 전체" aria-pressed="false">고1~3 전체</button>
-          </div>
-          <p class="grade-desc" id="gradeDesc" aria-live="polite">고1 내신·공통영어 수준 — 기본 개념·핵심 공식·쉬운 예문 중심 (과한 심화·예외는 빼요)</p>
         </div>
       </div>
 
@@ -213,8 +203,7 @@
         </div>
         <div id="s3OnePanel">
           <p class="copy-guide">아래 프롬프트를 복사해 <b>ChatGPT · Gemini · Claude</b> 등 원하는 최상급 AI에 붙여넣으세요. <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 해서 JSON 하나로 돌려줘요.</p>
-          <div class="prompt-actions"><button type="button" class="btn primary small" id="copyOneShot">📋 프롬프트 복사</button><span class="hint" id="promptOneShotLen"></span></div>
-          <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptOneShot"></pre></details>
+          <div class="precopy" id="pcOneShot"></div>
           <div class="field mt14">
             <label class="lbl" for="pasteOneShot">AI가 답한 JSON 붙여넣기</label>
             <textarea class="textarea paste" id="pasteOneShot" spellcheck="false" placeholder="AI가 알려 준 답을 그대로 복사해서 붙여넣으세요. ```json 코드펜스는 자동으로 제거돼요."></textarea>
@@ -224,8 +213,7 @@
         </div>
         <div id="s3StepPanel" hidden>
           <p class="copy-guide">단계별로 진행해요. 지금은 <b>1번 — 1차 개념 검토</b> 프롬프트예요.</p>
-          <div class="prompt-actions"><button type="button" class="btn primary small" id="copyR1">📋 1차 검토 프롬프트 복사</button><span class="hint" id="promptR1Len"></span></div>
-          <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptR1"></pre></details>
+          <div class="precopy" id="pcR1"></div>
           <div class="field mt14">
             <label class="lbl" for="pasteR1">AI가 답한 1차 검토 JSON 붙여넣기</label>
             <textarea class="textarea paste" id="pasteR1" spellcheck="false" placeholder='예) { "summary": "…", "issues": [ { "severity": "error", "title": "…", … } ] }'></textarea>
@@ -280,8 +268,7 @@
 
       <div class="copy-panel" id="s5Copy">
         <p class="copy-guide">2번 — <b>노트 작성</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 노트 JSON을 붙여넣으세요. <span class="hint" id="s5OneNote"></span></p>
-        <div class="prompt-actions"><button type="button" class="btn primary small" id="copyGen">📋 노트 작성 프롬프트 복사</button><span class="hint" id="promptGenLen"></span></div>
-        <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptGen"></pre></details>
+        <div class="precopy" id="pcGen"></div>
         <div class="field mt14">
           <label class="lbl" for="pasteNote">AI가 답한 노트 JSON 붙여넣기</label>
           <textarea class="textarea paste" id="pasteNote" spellcheck="false" placeholder='예) { "meta": { … }, "sections": [ … ], "final": { … } }'></textarea>
@@ -315,8 +302,7 @@
 
       <div class="copy-panel" id="s6Copy">
         <p class="copy-guide">3번 — <b>2차 전체 검토</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 검토 JSON을 붙여넣으세요.</p>
-        <div class="prompt-actions"><button type="button" class="btn primary small" id="copyR2">📋 2차 검토 프롬프트 복사</button><span class="hint" id="promptR2Len"></span></div>
-        <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptR2"></pre></details>
+        <div class="precopy" id="pcR2"></div>
         <div class="field mt14">
           <label class="lbl" for="pasteR2">AI가 답한 2차 검토 JSON 붙여넣기</label>
           <textarea class="textarea paste" id="pasteR2" spellcheck="false" placeholder='예) { "verdict": "pass", "checks": [ … ], "autoFixes": [ … ] }'></textarea>
