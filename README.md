@@ -1,0 +1,159 @@
+# ✨ 영어 AI 노트 스튜디오
+
+영어 개념을 넣으면 **① 1차 개념 검토 → ② 지적 확인·반영 → ③ 노트 작성 → ④ 2차 전체 검토 → ⑤ A4 완성**까지 7단계로 만들어 주는 검수형 노트 스튜디오입니다.
+같은 노트 JSON을 **디자인 3종(① 굿노트 모눈종이 / ② 깔끔 교과서 요약 / ③ 시험 직전 치트시트)**으로 재생성 없이 바로 바꿔 보고, A4로 인쇄하거나 PDF·HTML·JSON으로 내보낼 수 있어요.
+
+- **모드 A · 자동 AI** — Vercel Serverless(`api/note.js`) + 무료 **Gemini API**가 3·5·6단계를 사이트 안에서 직접 실행
+- **모드 B · 복붙 AI (0원)** — 정밀 프롬프트를 복사해 ChatGPT · Gemini · Claude 등 원하는 최상급 AI에 붙여넣고, 받은 JSON을 붙여넣으면 즉시 완성
+- **보너스 · 샘플 체험** — 오늘 만든 **영어 어법 Part 1~4**(실제 교정 6건: 오류 3 · 주의 2 · 보완 1)로 API 키 없이도 1→7단계 전 과정을 바로 체험
+
+---
+
+## 1. 파일 구성
+
+```
+eng-note-studio/
+├── index.html            # 7단계 스튜디오 화면 (모바일 390px · 데스크톱 1280px 반응형)
+├── styles.css            # 스튜디오 UI CSS
+├── render.js             # 노트 JSON → A4 HTML 렌더러 3종 + 인쇄용 NOTE_CSS
+├── samples.js            # 샘플 체험 데이터 (영어 어법 Part 1~4 · 1차 검토 · 노트 · 2차 검토)
+├── app.js                # 7단계 흐름 · 두 모드 · 프롬프트 조립 · JSON 파싱 · 보관함(localStorage)
+├── api/note.js           # Vercel Serverless Function (Gemini 호출 · JSON 검증 · 키 미설정 안내)
+├── vercel.json           # 함수 maxDuration 60초 · /api no-store
+├── .env.example          # 환경변수 예시 (GEMINI_API_KEY · GEMINI_MODEL)
+├── manifest.webmanifest  # 홈 화면 앱(PWA) 이름·아이콘
+├── favicon.svg · favicon-32.png · icon-192.png · icon-512.png · apple-touch-icon.png
+└── README.md
+```
+
+---
+
+## 2. 3분 설정 가이드 (자동 AI 모드 켜기)
+
+> API 키를 아직 안 넣어도 **샘플 체험**과 **복붙 AI 모드(0원)**는 그대로 됩니다.
+
+### ① 무료 Gemini API 키 만들기 (1분 · 카드 등록 없음)
+
+1. <https://aistudio.google.com/apikey> 에 접속해 Google 계정으로 로그인
+2. **API 키 만들기 (Get API key)** → 새 프로젝트로 키를 만들어요
+3. `AIza…` 로 시작하는 키를 복사
+
+> 2026-12 기준 Google AI Studio **무료 티어**에서 쓸 수 있는 최신 고성능 모델은 **`gemini-helium`** (2026-12-18 출시 · 이미지 입력 지원 · 무료)입니다. 이 앱의 **기본 모델**이에요. 다른 무료 모델로 바꾸려면 `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`를 쓰면 되고, 유료 최상급은 `gemini-4-carbon`, `gemini-4-neon`입니다. (`gemini-2.5-flash`·`gemini-2.5-pro`는 2026-10-20 종료돼 쓰지 않아요.)
+
+### ② Vercel에 올리고 환경변수 넣기 (2분)
+
+1. Vercel 대시보드 → **Add New… → Project** → 이 폴더(`eng-note-studio`)를 Git 저장소로 올리거나 폴더째 끌어다 놓아요
+2. **Settings → Environment Variables** 에서
+
+   | Name | Value |
+   |---|---|
+   | `GEMINI_API_KEY` | 위에서 복사한 무료 키 |
+   | `GEMINI_MODEL` | (선택) 비워 두면 `gemini-helium` · `gemini-4-carbon` 등으로 교체 가능 |
+
+3. **Deployments → 최신 배포 → ⋯ → Redeploy** 를 한 번 누르면 끝!
+4. 사이트 상단에서 **⚡ 자동 AI** 를 고르고 3단계의 **[1차 검토 시작]** 을 누르면 실제 Gemini가 실행돼요.
+
+**안전성**: API 키는 Vercel 서버 환경변수(`process.env.GEMINI_API_KEY`)에서만 읽고, 브라우저 코드·응답 어디에도 키를 넣지 않습니다. 이미지·개념은 이 자동 AI 모드에서만 브라우저 → `/api/note` → Gemini로 전송되고, 복붙 AI 모드에서는 아무것도 서버로 보내지 않아요.
+
+### 키를 안 넣었을 때
+
+- 자동 AI 단계를 누르면 → HTTP 200 + `{ ok:false, code:"NO_API_KEY" }` 로 응답하고, 화면에는 **3줄 설정 가이드 + [복붙 AI 모드로 전환] + [샘플 결과로 보기]** 카드가 떠요.
+- 로컬 파일/정적 서버처럼 `/api/note`가 아예 없는 곳이면 → `NO_ENDPOINT`로 인식해 “Vercel에 올리면 켜져요” 안내와 같은 버튼을 보여 줍니다.
+
+---
+
+## 3. 7단계 흐름
+
+| 단계 | 화면 | 하는 일 |
+|---|---|---|
+| 1 | 개념 입력 | 텍스트 붙여넣기 / `.txt` 업로드 / (자동 AI) 사진 `image/*` 최대 4장(자동 압축) + 단원명 + 학년(고1·고2·고3) |
+| 2 | 디자인 선택 | 실제 완성 모습을 축소한 미리보기 카드 3종 — ① 굿노트 모눈종이 ② 깔끔 교과서 요약 ③ 시험 직전 치트시트 |
+| 3 | AI 1차 개념 검토 | 오류 · 모호한 표기 · 빠진 예외 · 오탈자 검사 → 지적 목록 |
+| 4 | 지적 확인·반영 | 항목별 심각도(오류/주의/보완 제안) 배지 + **수정 근거** + **`수정 제안 반영하기` / `무시하고 유지`** 토글 + 모두 반영/무시 |
+| 5 | AI 노트 작성 | 확정된(반영+유지 결정이 담긴) 개념으로 선택 디자인 구조의 **NoteDoc JSON** 생성 |
+| 6 | AI 2차 전체 검토 | 누락 항목 · 앞뒤 용어 일관성 · 예외 누락 · 학년 수준 적합성 · 표기 오류 검사 → **`통과` / `수정 권장 N건`** 배지 + **자동 수정 내역(before → after)**, 고친 노트는 자동 반영 |
+| 7 | 완성! | 실제 **A4 세로(210×297mm)** 미리보기 · 디자인 3종 **실시간 전환(재생성 없음)** · **인쇄 / PDF 저장** · JSON/HTML 내보내기 · **내 노트 보관함(localStorage)** (완성 시 자동 저장) |
+
+### 두 모드 사용법
+
+- **⚡ 자동 AI**: 3단계 `[1차 검토 시작]` → 5단계 `[노트 작성 시작]` → 6단계 `[전체 검토 시작]`.
+  각 단계는 `/api/note`로 **분리 호출**돼요: `{ step:"review1" }`, `{ step:"generate" }`, `{ step:"review2" }`.
+- **📋 복붙 AI (0원)**:
+  - **🚀 한 번에 생성 (추천)** — 3~6단계를 한 번에 해 `{ "review1": …, "note": …, "review2": … }` JSON 하나로 받아요
+  - **🪜 단계별로 하기** — 1차 검토 → 노트 작성 → 2차 검토 프롬프트를 하나씩 복사·붙여넣기
+  - 붙여넣은 응답은 ```` ```json ```` 코드펜스·앞뒤 설명 문장·약한 구문 오류(끝 쉼표, 제어문자)를 자동으로 정리해 파싱하고, 실패하면 **오류 위치 스니펫**과 팁을 보여 줘요.
+
+### NoteDoc JSON 한눈에
+
+노트 1개 = **NoteDoc** JSON 하나이고, 3가지 디자인은 모두 이 하나의 JSON을 렌더링합니다(그래서 재생성 없이 디자인 전환이 즉시 돼요).
+
+```jsonc
+{
+  "meta": { "title": "영어 어법", "subtitle": "필기노트", "unit": "Part 1–4 · …", "grade": "고1", "source": "…", "tagline": "…" },
+  "corrections": [ { "label": "and는 등위접속사", "sub": "절과 절을 이을 때만 동사 +1" } ],
+  "sections": [
+    { "badge": "PART 1", "title": "동사 형태 & 접속사", "titleEn": "VERB FORMS & CONJUNCTIONS", "accent": "sky",
+      "blocks": [ /* 10종: formula · bullets · cards · table · flow · transform · example · tree · check · callout */ ] }
+  ],
+  "final": { "cheatRows": [ … ], "ox": [ { "statement": "…", "answer": "X", "explain": "…" } ], "checklist": [ … ] }
+}
+```
+
+텍스트 강조는 세 가지뿐: `**노랑**(핵심 어구)` · `!!빨강!!(함정)` · `++민트++(정답 포인트)`.
+
+---
+
+## 4. 로컬에서 미리 보기
+
+```bash
+# 1) 아무 정적 서버로 열어 보기 (샘플 체험 · 복붙 AI 모드 · 3종 디자인 · 인쇄 모두 동작)
+cd eng-note-studio
+python3 -m http.server 8787
+# → http://localhost:8787
+
+# 2) (선택) Vercel CLI로 진짜 API까지 붙여 보기
+npm i -g vercel
+cp .env.example .env      # GEMINI_API_KEY=... 채우기
+vercel dev                # → http://localhost:3000
+```
+
+> 정적 서버에서는 `/api/note`가 없어서 자동 AI 모드가 “서버 없음” 안내로 대체돼요. 배포 없이 자동 AI를 시험하려면 `vercel dev`를 쓰세요.
+
+---
+
+## 5. API 레퍼런스 (`POST /api/note`)
+
+요청 공통: `Content-Type: application/json`
+
+| step | 본문 | 성공 응답 `data` |
+|---|---|---|
+| `review1` | `{ unit, grade, conceptText, images?: [{mimeType, data}] }` | `{ summary, issues: [{ id, severity, title, location, problem, evidence, suggestion, corrected }] }` |
+| `generate` | `{ unit, grade, design, conceptText, accepted: [...], ignored: [...] }` | NoteDoc (`{ meta, corrections, sections, final }`) |
+| `review2` | `{ unit, grade, design, note }` | `{ verdict:"pass"\|"revise", score, summary, checks[5], issues[], autoFixes[], note? }` |
+
+- 성공: `200 { ok:true, step, model, data, usage }`
+- 키 없음: `200 { ok:false, code:"NO_API_KEY", message, setup[3], modelDefault:"gemini-helium" }`
+- 잘못된 요청: `400 { ok:false, code:"BAD_REQUEST"\|"BAD_STEP" }`
+- AI 응답이 JSON이 아니면: 자동으로 **한 번 교정 요청** 후 `502 { ok:false, code:"BAD_JSON"\|"TRUNCATED"\|"BAD_SCHEMA", detail }`
+- 사용량 한도: `429 { ok:false, code:"RATE_LIMIT" }` · 시간 초과: `504 TIMEOUT` · 잘못된 키/모델: `502 BAD_KEY·BAD_MODEL`
+
+`api/note.js`는 이미지가 4장을 넘거나 3.6MB(base64)를 넘으면 조용히 빼고, 텍스트는 18,000자로 잘라서 Gemini에 보내요. 함수 최대 실행 시간은 `vercel.json`의 `maxDuration: 60`초예요.
+
+---
+
+## 6. 인쇄 · PDF 팁
+
+- 7단계 **🖨 인쇄 / PDF 저장** → 인쇄 창에서 대상 **‘PDF로 저장’** → A4 세로 PDF가 돼요. (`@page { size: A4 portrait; margin: 0 }` + `print-color-adjust: exact`라서 모눈종이·형광펜 배경까지 그대로 찍혀요.)
+- **⬇ HTML 내보내기**로 받은 파일은 CSS·폰트 링크가 들어 있는 자기완결 파일이라, 브라우저로 열어 `Ctrl/Cmd + P`로 같은 A4 PDF를 만들 수 있어요.
+- **⬇ JSON 내보내기**는 노트 + 1차 검토 + 반영/유지 결정 + 2차 검토가 들어 있어 다른 기기로 옮기거나 다시 붙여넣을 수 있어요.
+- 아이폰 사파리: 공유 → **인쇄** → 두 손가락으로 벌려 미리보기 → **‘PDF로 저장’**.
+
+---
+
+## 7. 테스트(검수) 요약
+
+`work/_engnote_studio_verify/` 에 Playwright 검수 스크립트와 스크린샷이 있어요.
+
+- 모바일 390px · 데스크톱 1280px에서 샘플 7단계 전체 흐름, 디자인 3종 실시간 전환, 복붙 JSON 코드펜스 파싱·오류 안내, 자동 AI 키 미설정 안내를 확인
+- `api/note.js` 핸들러를 브라우저/QuickJS 샌드박스에서 직접 실행해 `NO_API_KEY`·`BAD_STEP`·`BAD_KEY`·`BAD_JSON`·정상 경로(모킹된 fetch) 검증
+- 콘솔 에러 0건 · 가로 넘침 0건

@@ -1,0 +1,14 @@
+{
+  "name": "영어 AI 노트 스튜디오",
+  "short_name": "AI 노트",
+  "description": "영어 개념을 넣으면 1차 검토 → 지적 확인 → 노트 작성 → 2차 검토 → A4 완성까지 7단계로 만들어 주는 검수형 노트 스튜디오",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f4f6fb",
+  "theme_color": "#f4f6fb",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}

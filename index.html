@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>영어 AI 노트 스튜디오 — 7단계 검수형 노트 제작</title>
+<meta name="description" content="영어 개념을 넣으면 AI가 1차 개념 검토 → 지적 확인·반영 → 노트 작성 → 2차 전체 검토 → A4 완성(굿노트·교과서·치트시트 3종)까지 7단계로 만들어 주는 검수형 노트 스튜디오.">
+<meta name="theme-color" content="#f5f7fb">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&family=Yeon+Sung&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <img src="icon-192.png" alt="" width="38" height="38">
+      <div class="brand-txt">
+        <span class="brand-name">영어 AI 노트 스튜디오</span>
+        <span class="brand-sub">7단계 검수형 · 영어 개념 → A4 노트</span>
+      </div>
+    </div>
+    <div class="mode-switch" id="modeSwitch" role="group" aria-label="실행 모드 전환">
+      <button type="button" class="mode-btn" id="modeAuto" data-mode="auto">⚡ 자동 AI <small>Gemini</small></button>
+      <button type="button" class="mode-btn" id="modeCopy" data-mode="copy">📋 복붙 AI <small>0원</small></button>
+    </div>
+    <button type="button" class="btn ghost small lib-btn" id="libBtn" aria-label="내 노트 보관함 열기">🗂 <span class="lib-label">보관함</span> <span class="lib-count" id="libCount">0</span></button>
+  </div>
+</header>
+
+<div class="mode-note" id="modeNote"></div>
+
+<div class="stepper-wrap">
+  <ol class="stepper" id="stepper" aria-label="7단계 진행 상황">
+    <li><button type="button" class="stp" data-step="1"><span class="stp-num">1</span><span class="stp-lbl">개념 입력</span></button></li>
+    <li><button type="button" class="stp" data-step="2"><span class="stp-num">2</span><span class="stp-lbl">디자인</span></button></li>
+    <li><button type="button" class="stp" data-step="3"><span class="stp-num">3</span><span class="stp-lbl">1차 검토</span></button></li>
+    <li><button type="button" class="stp" data-step="4"><span class="stp-num">4</span><span class="stp-lbl">지적 확인</span></button></li>
+    <li><button type="button" class="stp" data-step="5"><span class="stp-num">5</span><span class="stp-lbl">노트 작성</span></button></li>
+    <li><button type="button" class="stp" data-step="6"><span class="stp-num">6</span><span class="stp-lbl">2차 검토</span></button></li>
+    <li><button type="button" class="stp" data-step="7"><span class="stp-num">7</span><span class="stp-lbl">완성</span></button></li>
+  </ol>
+  <div class="sample-banner" id="sampleBanner" hidden>
+    <span class="sb-tag">✨ 샘플 체험</span>
+    <span class="sb-text">오늘 만든 <strong>영어 어법 Part 1~4</strong> 샘플이에요. 단계별 결과가 미리 준비돼 있어 ‘다음’만 눌러도 전 과정이 흘러가요.</span>
+    <span class="sb-actions">
+      <button type="button" class="btn small soft" id="samplePlayBtn">⏭ 끝까지 자동 재생</button>
+      <button type="button" class="btn small ghost" id="sampleOffBtn">샘플 끄기</button>
+    </span>
+  </div>
+</div>
+
+<main class="main" id="main">
+
+  <!-- ================= STEP 1 ================= -->
+  <section class="step" id="step1" data-step="1" aria-labelledby="h-step1">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 1 · 개념 넣기</span>
+        <h2 id="h-step1">영어 개념 입력</h2>
+        <p>교과서나 필기한 개념을 붙여넣거나 <b>.txt</b> 파일로 올려 주세요. 자동 AI 모드에서는 교과서·필기 <b>사진</b>도 바로 읽을 수 있어요.</p>
+      </div>
+
+      <div class="form-grid">
+        <div class="field">
+          <label class="lbl" for="unitInput">단원명</label>
+          <input class="input" id="unitInput" type="text" maxlength="80" placeholder="예) Part 1~4 · 동사 형태 &amp; 접속사" autocomplete="off">
+        </div>
+        <div class="field field-grade">
+          <span class="lbl" id="gradeLbl">학년 수준</span>
+          <div class="seg" id="gradeSeg" role="group" aria-labelledby="gradeLbl">
+            <button type="button" data-grade="고1">고1</button>
+            <button type="button" data-grade="고2">고2</button>
+            <button type="button" data-grade="고3">고3</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="field mt14">
+        <div class="lbl-row"><label class="lbl" for="conceptInput">영어 개념 텍스트</label><span class="count" id="conceptCount">0자</span></div>
+        <textarea class="textarea" id="conceptInput" spellcheck="false" placeholder="예)&#10;[Part 1] 동사 형태 &amp; 접속사&#10;* 접속사 개수 + 1 = 문장의 본동사 개수&#10;* 접속사 4종: 명사절 / 형용사절 / 부사절 / 등위접속사&#10;..."></textarea>
+        <div class="row mt8">
+          <label class="btn ghost small file-btn">📄 .txt 파일 불러오기<input type="file" id="txtFile" accept=".txt,text/plain" hidden></label>
+          <span class="hint" id="txtName"></span>
+          <button type="button" class="btn ghost small" id="clearInputBtn">비우기</button>
+        </div>
+      </div>
+
+      <div class="photo-zone" id="photoZone">
+        <div class="lbl-row"><span class="lbl">교과서 · 필기 사진 <span class="only-auto">자동 AI 모드</span></span><span class="hint">최대 4장 · 보내기 전에 자동으로 용량을 줄여요</span></div>
+        <label class="photo-drop" for="photoInput">
+          <span class="pd-icon">📷</span>
+          <strong>사진 찍거나 앨범에서 고르기</strong>
+          <span>손글씨·문제집·교과서 페이지를 올리면 Gemini가 읽어서 개념으로 정리해요</span>
+          <input type="file" id="photoInput" accept="image/*" multiple hidden>
+        </label>
+        <div class="photo-list" id="photoList"></div>
+      </div>
+      <p class="hint photo-note-copy" id="photoNoteCopy">📷 사진 인식은 <b>자동 AI 모드</b>에서만 돼요. 복붙 AI 모드에서는 원하는 AI에 사진을 먼저 보여 주고, 그 개념을 여기 텍스트로 붙여넣어 주세요.</p>
+
+      <div class="sample-cta">
+        <div class="sc-txt">
+          <strong>✨ 샘플로 7단계 바로 체험하기</strong>
+          <span>오늘 만든 영어 어법 Part 1~4 + 실제 교정 6건(오류 3 · 주의 2 · 보완 1)이 그대로 들어 있어요. API 키 없이도 OK!</span>
+        </div>
+        <button type="button" class="btn accent" id="sampleBtn">샘플 불러오기</button>
+      </div>
+    </div>
+    <div class="nav-row"><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep2">다음 · 디자인 선택 →</button></div>
+  </section>
+
+  <!-- ================= STEP 2 ================= -->
+  <section class="step" id="step2" data-step="2" aria-labelledby="h-step2">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 2 · 디자인 선택</span>
+        <h2 id="h-step2">어떤 스타일로 만들까요?</h2>
+        <p>실제 완성 모습을 축소한 미리보기예요. 완성 후에도 <b>재생성 없이</b> 디자인 3종을 바로 갈아끼울 수 있어요.</p>
+      </div>
+      <div class="design-grid" id="designGrid">
+        <button type="button" class="design-card" data-design="goodnote" aria-pressed="false">
+          <div class="thumb"><div class="thumb-inner" data-thumb="goodnote"></div></div>
+          <div class="design-meta">
+            <div class="dm-top"><span class="dm-idx">1</span><span class="dm-name">굿노트 모눈종이</span><span class="dm-tag">오늘 스타일</span></div>
+            <p>모눈종이 배경 + 파스텔 형광펜 띠 + 손글씨(YeonSung) + 컬러 도식 + <b>스스로 확인</b> 문답.</p>
+            <div class="dm-feats"><span>모눈종이</span><span>형광펜</span><span>손글씨</span><span>컬러 도식</span></div>
+          </div>
+        </button>
+        <button type="button" class="design-card" data-design="textbook" aria-pressed="false">
+          <div class="thumb"><div class="thumb-inner" data-thumb="textbook"></div></div>
+          <div class="design-meta">
+            <div class="dm-top"><span class="dm-idx">2</span><span class="dm-name">깔끔 교과서 요약</span></div>
+            <p>흰 배경 + 진한 네이비/블루 헤더 + 좌측 액센트 바 + 2열 비교표. 학술·내신 정리용 <b>Noto Sans KR</b> 레이아웃.</p>
+            <div class="dm-feats"><span>네이비 헤더</span><span>2열 비교표</span><span>내신용</span></div>
+          </div>
+        </button>
+        <button type="button" class="design-card" data-design="cheat" aria-pressed="false">
+          <div class="thumb"><div class="thumb-inner" data-thumb="cheat"></div></div>
+          <div class="design-meta">
+            <div class="dm-top"><span class="dm-idx">3</span><span class="dm-name">시험 직전 암기 치트시트</span></div>
+            <p>압축 1~2쪽 A4 + 표 중심 + 빨강/노랑 형광펜 핵심 + <b>OX 체크박스</b> &amp; <b>핵심 수정 체크리스트</b>.</p>
+            <div class="dm-feats"><span>압축 치트시트</span><span>표 중심</span><span>OX 체크</span></div>
+          </div>
+        </button>
+      </div>
+      <p class="hint mt14">선택한 디자인은 5단계 노트 작성 때 구조에 반영되고, 7단계 완성 화면에서 언제든 무료로 바꿀 수 있어요.</p>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo1">← 이전</button><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep3">다음 · AI 1차 개념 검토 →</button></div>
+  </section>
+
+  <!-- ================= STEP 3 ================= -->
+  <section class="step" id="step3" data-step="3" aria-labelledby="h-step3">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 3 · AI 1차 개념 검토</span>
+        <h2 id="h-step3">넣은 개념에 틀린 곳은 없나요?</h2>
+        <p>AI가 입력한 개념의 <b>오류 · 모호한 표기 · 빠진 예외 · 오탈자</b>를 먼저 검사해요.</p>
+      </div>
+      <div class="chips" id="s3Summary"></div>
+
+      <div class="run-panel" id="s3Auto">
+        <div class="run-lead">
+          <div><strong>⚡ Gemini에게 1차 개념 검토를 맡겨요</strong><span class="hint">Vercel에 올린 사이트에서 실제 AI가 실행돼요. API 키는 서버에만 있고 브라우저에는 나오지 않아요.</span></div>
+          <button type="button" class="btn primary" id="s3RunBtn">1차 검토 시작</button>
+        </div>
+        <div id="s3Status"></div>
+      </div>
+
+      <div class="copy-panel" id="s3Copy">
+        <div class="copy-tabs" role="tablist" aria-label="복붙 AI 진행 방식">
+          <button type="button" class="ctab on" id="copyTabOne" data-tab="one">🚀 한 번에 생성 (추천)</button>
+          <button type="button" class="ctab" id="copyTabStep" data-tab="step">🪜 단계별로 하기</button>
+        </div>
+        <div id="s3OnePanel">
+          <p class="copy-guide">아래 프롬프트를 복사해 <b>ChatGPT · Gemini · Claude</b> 등 원하는 최상급 AI에 붙여넣으세요. <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 해서 JSON 하나로 돌려줘요.</p>
+          <div class="prompt-actions"><button type="button" class="btn primary small" id="copyOneShot">📋 프롬프트 복사</button><span class="hint" id="promptOneShotLen"></span></div>
+          <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptOneShot"></pre></details>
+          <div class="field mt14">
+            <label class="lbl" for="pasteOneShot">AI가 답한 JSON 붙여넣기</label>
+            <textarea class="textarea paste" id="pasteOneShot" spellcheck="false" placeholder="AI가 알려 준 답을 그대로 복사해서 붙여넣으세요. ```json 코드펜스는 자동으로 제거돼요."></textarea>
+            <div class="row mt8"><button type="button" class="btn soft" id="applyOneShot">JSON 적용하기</button><span class="hint">답이 나뉘어 왔다면 <b>{ "review1": …, "note": …, "review2": … }</b> 하나로 받아 주세요.</span></div>
+            <div class="json-error" id="errOneShot" hidden></div>
+          </div>
+        </div>
+        <div id="s3StepPanel" hidden>
+          <p class="copy-guide">단계별로 진행해요. 지금은 <b>1번 — 1차 개념 검토</b> 프롬프트예요.</p>
+          <div class="prompt-actions"><button type="button" class="btn primary small" id="copyR1">📋 1차 검토 프롬프트 복사</button><span class="hint" id="promptR1Len"></span></div>
+          <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptR1"></pre></details>
+          <div class="field mt14">
+            <label class="lbl" for="pasteR1">AI가 답한 1차 검토 JSON 붙여넣기</label>
+            <textarea class="textarea paste" id="pasteR1" spellcheck="false" placeholder='예) { "summary": "…", "issues": [ { "severity": "error", "title": "…", … } ] }'></textarea>
+            <div class="row mt8"><button type="button" class="btn soft" id="applyR1">JSON 적용하기</button></div>
+            <div class="json-error" id="errR1" hidden></div>
+          </div>
+        </div>
+      </div>
+
+      <div id="s3Result"></div>
+      <div id="s3Extra"></div>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo2">← 이전</button><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep4">지적 확인 · 반영 →</button></div>
+  </section>
+
+  <!-- ================= STEP 4 ================= -->
+  <section class="step" id="step4" data-step="4" aria-labelledby="h-step4">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 4 · 지적 확인 &amp; 반영</span>
+        <h2 id="h-step4">어떤 수정을 반영할까요?</h2>
+        <p>각 항목의 <b>수정 근거</b>를 보고 <b>수정 제안 반영하기</b> 또는 <b>무시하고 유지</b>를 골라 주세요. 고른 결과가 노트 작성에 바로 반영돼요.</p>
+      </div>
+      <div class="sev-summary" id="s4Summary"></div>
+      <div class="issue-list" id="issueList"></div>
+      <div class="decision-bar">
+        <span class="decision-count" id="s4DecisionCount"></span>
+        <span class="nav-spacer"></span>
+        <span class="hint" id="s4Hint"></span>
+      </div>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo3">← 이전</button><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep5">교정된 개념으로 노트 작성 →</button></div>
+  </section>
+
+  <!-- ================= STEP 5 ================= -->
+  <section class="step" id="step5" data-step="5" aria-labelledby="h-step5">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 5 · AI 노트 작성</span>
+        <h2 id="h-step5">확정된 개념으로 노트를 써요</h2>
+        <p>반영하기로 한 수정만 적용한 <b>확정 개념</b>으로, 고른 디자인 구조에 맞는 노트 JSON을 만들어요.</p>
+      </div>
+      <div class="chips" id="s5Summary"></div>
+
+      <div class="run-panel" id="s5Auto">
+        <div class="run-lead">
+          <div><strong>⚡ Gemini에게 노트 작성을 맡겨요</strong><span class="hint">섹션 · 공식 · 비교 카드 · 스스로 확인 문답까지 노트 구조를 통째로 만들어요.</span></div>
+          <button type="button" class="btn primary" id="s5RunBtn">노트 작성 시작</button>
+        </div>
+        <div id="s5Status"></div>
+      </div>
+
+      <div class="copy-panel" id="s5Copy">
+        <p class="copy-guide">2번 — <b>노트 작성</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 노트 JSON을 붙여넣으세요. <span class="hint" id="s5OneNote"></span></p>
+        <div class="prompt-actions"><button type="button" class="btn primary small" id="copyGen">📋 노트 작성 프롬프트 복사</button><span class="hint" id="promptGenLen"></span></div>
+        <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptGen"></pre></details>
+        <div class="field mt14">
+          <label class="lbl" for="pasteNote">AI가 답한 노트 JSON 붙여넣기</label>
+          <textarea class="textarea paste" id="pasteNote" spellcheck="false" placeholder='예) { "meta": { … }, "sections": [ … ], "final": { … } }'></textarea>
+          <div class="row mt8"><button type="button" class="btn soft" id="applyNote">JSON 적용하기</button></div>
+          <div class="json-error" id="errNote" hidden></div>
+        </div>
+      </div>
+
+      <div id="s5Result"></div>
+      <div id="s5Extra"></div>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo4">← 이전</button><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep6">2차 전체 검토로 →</button></div>
+  </section>
+
+  <!-- ================= STEP 6 ================= -->
+  <section class="step" id="step6" data-step="6" aria-labelledby="h-step6">
+    <div class="card">
+      <div class="card-head">
+        <span class="kicker">STEP 6 · AI 2차 전체 검토</span>
+        <h2 id="h-step6">완성된 노트를 처음부터 끝까지 다시 봐요</h2>
+        <p>누락 항목 · 앞뒤 용어 일관성 · 예외 누락 · 학년 수준 적합성 · 표기 오류를 검사하고, 간단한 문제는 자동으로 고쳐요.</p>
+      </div>
+
+      <div class="run-panel" id="s6Auto">
+        <div class="run-lead">
+          <div><strong>⚡ Gemini에게 2차 전체 검토를 맡겨요</strong><span class="hint">노트 JSON 전체를 다시 읽고, 고칠 곳은 자동 수정 내역과 함께 알려 줘요.</span></div>
+          <button type="button" class="btn primary" id="s6RunBtn">전체 검토 시작</button>
+        </div>
+        <div id="s6Status"></div>
+      </div>
+
+      <div class="copy-panel" id="s6Copy">
+        <p class="copy-guide">3번 — <b>2차 전체 검토</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 검토 JSON을 붙여넣으세요.</p>
+        <div class="prompt-actions"><button type="button" class="btn primary small" id="copyR2">📋 2차 검토 프롬프트 복사</button><span class="hint" id="promptR2Len"></span></div>
+        <details class="prompt-details"><summary>프롬프트 내용 보기</summary><pre class="prompt-pre" id="promptR2"></pre></details>
+        <div class="field mt14">
+          <label class="lbl" for="pasteR2">AI가 답한 2차 검토 JSON 붙여넣기</label>
+          <textarea class="textarea paste" id="pasteR2" spellcheck="false" placeholder='예) { "verdict": "pass", "checks": [ … ], "autoFixes": [ … ] }'></textarea>
+          <div class="row mt8"><button type="button" class="btn soft" id="applyR2">JSON 적용하기</button></div>
+          <div class="json-error" id="errR2" hidden></div>
+        </div>
+      </div>
+
+      <div id="s6Result"></div>
+      <div id="s6Extra"></div>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo5">← 이전</button><span class="nav-spacer"></span><button type="button" class="btn primary" id="toStep7">🎉 완성 화면으로 →</button></div>
+  </section>
+
+  <!-- ================= STEP 7 ================= -->
+  <section class="step" id="step7" data-step="7" aria-labelledby="h-step7">
+    <div class="card done-card">
+      <div class="done-top">
+        <div><span class="kicker">STEP 7 · 완성!</span><h2 id="h-step7">노트가 완성됐어요 🎉</h2></div>
+        <div class="done-badges" id="doneBadges"></div>
+      </div>
+      <div class="design-switch" id="designSwitch" role="tablist" aria-label="디자인 실시간 전환">
+        <button type="button" class="ds-btn" data-design="goodnote">① 굿노트 모눈종이</button>
+        <button type="button" class="ds-btn" data-design="textbook">② 깔끔 교과서 요약</button>
+        <button type="button" class="ds-btn" data-design="cheat">③ 시험 직전 치트시트</button>
+      </div>
+      <div class="toolbar">
+        <button type="button" class="btn primary" id="printBtn">🖨 인쇄 / PDF 저장</button>
+        <button type="button" class="btn ghost small" id="exportJsonBtn">⬇ JSON 내보내기</button>
+        <button type="button" class="btn ghost small" id="exportHtmlBtn">⬇ HTML 내보내기</button>
+        <button type="button" class="btn ghost small" id="saveLibBtn">💾 보관함에 저장</button>
+        <span class="nav-spacer"></span>
+        <div class="seg seg-zoom" id="zoomSeg" role="group" aria-label="미리보기 크기">
+          <button type="button" data-zoom="fit" class="on">맞춤</button><button type="button" data-zoom="100">100%</button>
+        </div>
+      </div>
+      <p class="hint print-hint">A4 세로(210×297mm) · <b>인쇄 / PDF 저장</b>을 누르고 인쇄 창에서 <b>‘PDF로 저장’</b>을 고르면 A4 PDF가 돼요. 디자인은 재생성 없이 위 버튼으로 즉시 바뀌어요.</p>
+    </div>
+    <div class="pv-viewport" id="pvViewport">
+      <div class="pv-frame" id="pvFrame"><div class="sheet-scaler" id="pvScaler"><div class="sheet design-goodnote" id="pvSheet"></div></div></div>
+    </div>
+    <div class="nav-row"><button type="button" class="btn ghost" id="backTo6">← 검토로</button><span class="nav-spacer"></span><button type="button" class="btn ghost" id="newNoteBtn">✨ 새 노트 만들기</button></div>
+  </section>
+
+</main>
+
+<footer class="foot">
+  <span>영어 AI 노트 스튜디오 · 내 데이터는 이 브라우저에만 저장돼요 (서버 전송 없음 · 자동 AI 모드에서만 Gemini로 전송)</span>
+</footer>
+
+<!-- 보관함 모달 -->
+<div class="modal" id="libModal" hidden>
+  <div class="modal-backdrop" data-close="1"></div>
+  <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="libTitle">
+    <div class="modal-head"><h3 id="libTitle">🗂 내 노트 보관함</h3><button type="button" class="icon-btn" id="libClose" aria-label="닫기">✕</button></div>
+    <p class="hint">이 브라우저(localStorage)에만 저장돼요. 다른 기기와 자동으로 동기화되지는 않아요.</p>
+    <div class="lib-list" id="libList"></div>
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+<!-- 인쇄 전용 포털 (화면에는 숨김 · @media print에서 이 안의 .sheet만 인쇄) -->
+<div id="printPortal" aria-hidden="true"></div>
+
+<script src="samples.js"></script>
+<script src="render.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

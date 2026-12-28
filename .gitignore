@@ -1,0 +1,9 @@
+# 실제 API 키가 담긴 환경변수 파일은 올리지 않습니다
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# Vercel / 의존성 폴더
+.vercel
+node_modules/

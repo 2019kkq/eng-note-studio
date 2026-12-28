@@ -1,0 +1,383 @@
+/* ============================================================
+   /api/note — Vercel Serverless Function (Node 18+)
+   POST { step: "review1" | "generate" | "review2", ... }
+
+   · API 키는 process.env.GEMINI_API_KEY 에서만 읽습니다 (브라우저에 절대 노출 X)
+   · 모델: process.env.GEMINI_MODEL || "gemini-helium"
+       - 2026-12 기준 무료 티어에서 가장 똑똑한 모델이 gemini-helium
+       - gemini-2.5-flash / gemini-2.5-pro 는 2026-10-20 서비스 종료(더 이상 사용 불가)
+   · 키가 없으면 HTTP 200 + { ok:false, code:"NO_API_KEY", setup:[...] } 로
+     친절한 설정 가이드를 돌려줍니다 (클라이언트가 안내 카드 + 복붙 모드 전환 버튼 표시)
+   ============================================================ */
+'use strict';
+
+var DEFAULT_MODEL = 'gemini-helium';
+var API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
+var MAX_CONCEPT = 18000;
+var MAX_IMAGES = 4;
+var MAX_IMAGE_B64 = 3600000;
+var TIMEOUT_MS = 55000;
+var MAX_TOKENS = { review1: 8192, generate: 32768, review2: 32768 };
+
+var SYSTEM = '너는 대한민국 고등학교 내신 영어 어법·문법 전문가이자 학습 노트 설계자다. 반드시 설명 문장이나 마크다운 코드펜스 없이, 요청한 스키마에 맞는 유효한 JSON 객체 하나만 출력한다.';
+
+var SETUP_GUIDE = [
+  { step: 1, text: 'aistudio.google.com 에 접속해 Google 계정으로 로그인하고 "API 키 만들기(Get API key)"를 눌러 무료 키를 발급받아요. 카드 등록은 필요 없어요.' },
+  { step: 2, text: 'Vercel 프로젝트 → Settings → Environment Variables 에서 이름 GEMINI_API_KEY, 값에 방금 만든 키를 넣고 Save 해요.' },
+  { step: 3, text: 'Deployments 탭에서 최신 배포의 ⋯ → Redeploy 를 한 번 누르면 자동 AI 모드가 켜져요. (기본 모델 gemini-helium · 원하면 GEMINI_MODEL 로 변경)' }
+];
+
+var COMMON_RULES = [
+  '[필수 규칙]',
+  '1. 응답은 반드시 JSON 객체 하나만 출력하세요. 마크다운 코드펜스(```)나 앞뒤 설명 문장을 붙이지 마세요.',
+  '2. 모든 설명은 한국어로 쓰고, 영어 용어·예문은 원문 그대로 둡니다. 고등학생이 바로 읽을 수 있게 쉽고 정확하게 씁니다.',
+  '3. 텍스트 강조는 세 가지만: **노랑 형광펜**(핵심 어구·공식), !!빨강!!(함정·오답 주의), ++민트++(정답 포인트). 그 외 마크다운(제목 #, 목록 -, 굵게 __ 등)은 쓰지 마세요.',
+  '4. 원문에 없는 내용을 지어내지 말고, 문법 설명은 정확하게(틀린 규칙 금지) 씁니다.',
+  '5. JSON 문자열 안의 큰따옴표는 반드시 \\" 로 이스케이프하세요.'
+].join('\n');
+
+var NOTE_SCHEMA = [
+  '[노트 JSON 스키마 — NoteDoc]',
+  '{',
+  '  "version": 1,',
+  '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "고1", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
+  '  "corrections": [ { "label": "핵심 수정 한 줄", "sub": "짧은 보충(선택)" } ],  // 3~6개',
+  '  "sections": [ { "badge": "PART 1", "title": "섹션 제목", "titleEn": "ENGLISH SUBTITLE(대문자, 선택)", "accent": "sky|mint|rose|lavender|amber", "blocks": [ Block, ... ] } ],',
+  '  "final": {',
+  '    "badge": "FINAL", "title": "시험 직전 10초 점검", "titleEn": "FINAL CHECK · 10 SECONDS",',
+  '    "cheatRows": [ { "key": "핵심어", "value": "한 줄 정리" } ],   // 5~8줄',
+  '    "ox": [ { "statement": "OX 진술문", "answer": "O 또는 X", "explain": "한 줄 해설" } ],   // 정확히 10개',
+  '    "checklist": [ "핵심 수정 체크 항목" ],   // 4~6개',
+  '    "checklistNote": "체크리스트 안내 한 줄"',
+  '  }',
+  '}',
+  '',
+  'Block 10종 (type 필수, 모든 필드는 문자열. 배열은 비워도 됨):',
+  '1. formula — 핵심 공식·규칙 박스: { "type":"formula", "tag":"1-1", "title":"공식 제목", "formula":"**핵심** 공식 문장", "formulaNote":"보충 설명", "tone":"sky" }',
+  '2. bullets — 목록: { "type":"bullets", "tag":"", "title":"제목", "badge":"수정|추가|예외|함정", "tone":"sky", "items":[ { "text":"본문", "sub":"하위 설명(선택)", "badge":"수정(선택)" } ] }',
+  '3. cards — 2~3열 비교 카드: { "type":"cards", "tag":"", "title":"제목", "badge":"", "cols":2, "tone":"sky", "arrow":false, "cards":[ { "tone":"sky|mint|rose|lavender|amber|plain", "title":"카드 제목(작게)", "head":"큰 글씨 핵심(선택)", "lines":["본문 줄"], "sub":"보충 한 문장(선택)", "small":["작은 회색 보충"], "ex":"예문(선택)", "warn":"※ 주의 문장(선택)", "badge":"수정|추가|예외|함정" } ], "foot":"카드 아래 한 줄 요약(선택)" }',
+  '4. table — 표(2~4열): { "type":"table", "tag":"함정", "title":"표 제목", "headers":["열1","열2"], "rows":[["값","값"]], "foot":"표 아래 한 줄(선택)", "tone":"sky" }',
+  '5. flow — 순서·단계 알약 2~4개: { "type":"flow", "tag":"1-3", "title":"제목", "lead":"도입 문장", "steps":["① ...","② ...","③ ..."], "foot":"" }',
+  '6. transform — 예문 변형(A → B): { "type":"transform", "tag":"5형식", "title":"제목", "tone":"rose", "from":"He makes me happy.", "fromBadge":"", "fromNote":"", "to":"I am made happy.", "toBadge":"형용사 유지!", "toNote":"happily X", "foot":"" }',
+  '7. example — 예문 카드 1~3개: { "type":"example", "tag":"기본", "title":"제목", "items":[ { "en":"영어 예문", "sub":"설명", "tag":"오른쪽 라벨", "tone":"sky" } ] }',
+  '8. tree — 판별 순서도: { "type":"tree", "tag":"판별 순서", "title":"제목", "question":"질문?", "branches":[ { "label":"YES", "head":"갈래 제목", "items":[ { "cond":"조건", "result":"결과", "ex":"예문" } ] }, { "label":"NO", "head":"갈래 제목", "items":[ ... ] } ] }',
+  '9. check — 스스로 확인 문답: { "type":"check", "items":[ { "q":"질문", "a":"답" } ] }',
+  '10. callout — 팁·주의 한 상자: { "type":"callout", "tone":"amber", "label":"제목", "text":"내용" }'
+].join('\n');
+
+var GRADES = { '고1': '고1 수준: 고등학교 내신 기본 어법 범위 안에서. 어려운 용어는 풀어 쓰고, 예외는 ‘예외’ 배지로 따로 표시.', '고2': '고2 수준: 고1 개념을 전제로 내신·모의고사 빈출 어법까지. 문장은 조금 더 길게 써도 됨.', '고3': '고3 수준: 수능·모의고사 어법 함정 중심으로 예외와 변별 포인트를 촘촘하게. 설명은 압축해서.' };
+var DESIGNS = {
+  goodnote: { name: '굿노트 모눈종이', spec: '① 굿노트 모눈종이(손글씨 노트): 파트마다 accent 색을 다르게 하고, 공식은 formula, 개념 묶음은 cards, 예문 변형은 transform, 판별은 tree, 문답은 check로 풍부하게 구성. 섹션마다 check(스스로 확인) 1개 이상. 문장은 짧게 끊어 씀.' },
+  textbook: { name: '깔끔 교과서 요약', spec: '② 깔끔 교과서 요약: 논리 순서대로 bullets와 table 위주, 핵심 규칙은 formula, 비교는 cards(cols 2), 예시는 example, 섹션 끝에 check 1개. 도식(transform/tree)은 꼭 필요한 곳에만.' },
+  cheat: { name: '시험 직전 치트시트', spec: '③ 시험 직전 암기 치트시트: 핵심만 압축해 table(2~3열)과 짧은 bullets 위주. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.' }
+};
+var SEV = { error: '오류', caution: '주의', suggestion: '보완 제안' };
+
+/* ---------------- 프롬프트 조립 (앱의 복붙 프롬프트와 같은 규칙) ---------------- */
+function promptReview1(ctx) {
+  return [
+    '[역할] 너는 고등학교 내신 영어 어법·문법을 꼼꼼하게 검수하는 전문 교사다.',
+    '',
+    '[검사할 개념]',
+    '- 단원: ' + ctx.unit,
+    '- 학년 수준: ' + ctx.grade + ' (' + GRADES[ctx.grade] + ')',
+    ctx.imageCount ? '- 사진 ' + ctx.imageCount + '장이 함께 첨부되어 있다(교과서·필기 사진). 사진 속 개념과 아래 원문을 함께 검토하라.' : '',
+    '',
+    '[개념 원문]',
+    '<<<원문',
+    ctx.conceptText || '(텍스트 없음 — 첨부된 사진을 읽어서 정리)',
+    '원문끝>>>',
+    '',
+    '[할 일 — 1차 개념 검토]',
+    '원문에서 ① 사실과 다른 오류 ② 모호하거나 잘못된 표기 ③ 빠진 예외·조건 ④ 오탈자·어색한 설명을 찾아라.',
+    '- 심각도: "error"(개념이 틀려 답이 달라짐) / "caution"(예외 누락·부정확한 표현) / "suggestion"(더 정확하게 다듬을 거리).',
+    '- 원문에 실제로 있는 문제만 최대 8개. 억지로 만들지 말 것.',
+    '- evidence에는 왜 그런지 한 줄 근거(문법 규칙·공식)를, corrected에는 고친 표현 예시를 적어라.',
+    '- 문제가 없으면 issues는 빈 배열 []로.',
+    '',
+    '[출력 JSON 스키마]',
+    '{ "summary": "전체 총평 2~3문장",',
+    '  "issues": [ { "id": "r1-1", "severity": "error|caution|suggestion", "title": "지적 한 줄 제목", "location": "원문의 어느 부분", "problem": "무엇이 왜 문제인지 2~3문장", "evidence": "수정 근거 한 줄", "suggestion": "어떻게 고칠지", "corrected": "고친 표현 예시" } ] }',
+    '',
+    COMMON_RULES
+  ].filter(function (l) { return l !== ''; }).join('\n');
+}
+
+function promptGenerate(ctx) {
+  var acc = ctx.accepted || [], ign = ctx.ignored || [];
+  var accLines = acc.length ? acc.map(function (a, i) {
+    return (i + 1) + '. [' + (SEV[a.severity] || a.severity) + '] ' + (a.title || '') + ' → 고친 표현: ' + (a.corrected || a.suggestion || '');
+  }).join('\n') : '없음';
+  var ignLines = ign.length ? ign.map(function (a, i) {
+    return (i + 1) + '. [' + (SEV[a.severity] || a.severity) + '] ' + (a.title || '') + ' — 원문대로 유지(수정하지 말 것)';
+  }).join('\n') : '없음';
+  return [
+    '[역할] 너는 고등학교 내신 영어 학습 노트를 만드는 최고의 노트 설계자다.',
+    '',
+    '[재료]',
+    '- 단원: ' + ctx.unit,
+    '- 학년 수준: ' + ctx.grade + ' (' + GRADES[ctx.grade] + ')',
+    '- 선택한 디자인: ' + DESIGNS[ctx.design].name,
+    '- 디자인 지시: ' + DESIGNS[ctx.design].spec,
+    '',
+    '[확정된 개념 — 1차 검토 결과 반영]',
+    '(1) 개념 원문:',
+    '<<<원문',
+    ctx.conceptText || '(원문 텍스트 없음 — 1차 검토 결과의 고친 표현을 기준으로 정리)',
+    '원문끝>>>',
+    '(2) 사용자가 반영하기로 한 수정 — 반드시 노트에 반영할 것:',
+    accLines,
+    "(3) 사용자가 '무시하고 유지'로 정한 항목 — 고치지 말고 원문대로 유지:",
+    ignLines,
+    '',
+    '[할 일 — 노트 작성]',
+    '확정된 개념으로 NoteDoc JSON을 만들어라.',
+    '- sections는 단원(Part)별로 2~6개, accent는 sky/mint/rose/lavender/amber를 골고루.',
+    '- 개념을 빠짐없이 담고, 각 섹션마다 check(스스로 확인 문답)를 1개 이상 넣어라.',
+    '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
+    '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
+    '- meta.title은 과목명(예: 영어 어법), meta.subtitle는 노트 성격(예: 필기노트), meta.source에는 단원·출처를 적어라.',
+    '',
+    NOTE_SCHEMA,
+    '',
+    COMMON_RULES,
+    '',
+    '[최종 출력] 위 NoteDoc JSON 객체 하나만 출력하라.'
+  ].filter(function (l) { return l !== ''; }).join('\n');
+}
+
+function promptReview2(ctx) {
+  return [
+    '[역할] 너는 완성된 학습 노트를 최종 검수하는 교정 교사다.',
+    '',
+    '[검사 대상]',
+    '- 단원: ' + ctx.unit + ' / 학년 수준: ' + ctx.grade + ' (' + GRADES[ctx.grade] + ') / 디자인: ' + DESIGNS[ctx.design].name,
+    '<<<NOTE_JSON',
+    JSON.stringify(ctx.note),
+    'NOTE_JSON끝>>>',
+    '',
+    '[할 일 — 2차 전체 검토]',
+    '노트 전체를 다시 읽고 5개 영역을 검사하라.',
+    '1. 누락 항목 — 원문 개념 중 노트에 빠진 것',
+    '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
+    '3. 예외 누락 — 빠진 예외·조건',
+    '4. 학년 수준 적합성 — 학년 수준에 비해 너무 어렵거나 쉬운 설명',
+    '5. 표기 오류 — 오탈자·문장부호·어색한 표현',
+    '- 간단한 표기·문장 문제는 네가 직접 고쳐 최종 note에 반영하고 autoFixes에 before → after와 이유를 적어라.',
+    '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 네가 고친 항목은 "fixed": true와 fixNote.',
+    '- 고친 내용이 없으면 note 필드는 생략해도 된다. 수정본을 낼 때는 원래 note 전체(모든 섹션·final)를 그대로 다시 출력하라.',
+    '',
+    '[출력 JSON 스키마]',
+    '{ "verdict": "pass 또는 revise", "score": 0~100, "summary": "총평 2문장",',
+    '  "checks": [ { "area": "누락 항목", "status": "ok|warn", "detail": "한 줄 설명" }, ... 5개 영역 모두 ],',
+    '  "issues": [ { "id": "r2-1", "severity": "error|caution|suggestion", "title": "...", "detail": "...", "fixed": true, "fixNote": "고친 내용" } ],',
+    '  "autoFixes": [ { "where": "어느 위치", "before": "고치기 전", "after": "고친 후", "reason": "이유" } ],',
+    '  "note": { ...수정된 NoteDoc 전체(수정 없으면 생략)... } }',
+    '',
+    COMMON_RULES
+  ].filter(function (l) { return l !== ''; }).join('\n');
+}
+
+/* ---------------- 요청 검증 ---------------- */
+function bad(message, code) { var e = new Error(message); e.code = code || 'BAD_REQUEST'; e.httpStatus = 400; return e; }
+function cleanStr(v, max) { return String(v == null ? '' : v).replace(/\u0000/g, '').slice(0, max || 200).trim(); }
+function normImages(arr) {
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  for (var i = 0; i < arr.length && out.length < MAX_IMAGES; i++) {
+    var im = arr[i]; if (!im || typeof im !== 'object') continue;
+    var mime = cleanStr(im.mimeType || im.mime, 40).toLowerCase();
+    var data = String(im.data || '');
+    if (!/^image\/(png|jpe?g|webp|gif|heic|heif)$/.test(mime)) continue;
+    if (!data || data.length > MAX_IMAGE_B64) continue;
+    if (!/^[A-Za-z0-9+/=\s]+$/.test(data.slice(0, 200)) || !/^[A-Za-z0-9+/=\s]+$/.test(data.slice(-200))) continue;
+    out.push({ mimeType: mime === 'image/jpg' ? 'image/jpeg' : mime, data: data });
+  }
+  return out;
+}
+
+function buildPlan(step, body) {
+  var unit = cleanStr(body.unit, 80) || '단원 미지정';
+  var grade = GRADES[body.grade] ? body.grade : '고1';
+  var design = DESIGNS[body.design] ? body.design : 'goodnote';
+  var conceptText = String(body.conceptText == null ? '' : body.conceptText).slice(0, MAX_CONCEPT);
+  var maxOut = MAX_TOKENS[step];
+  if (step === 'review1') {
+    var imgs = normImages(body.images);
+    if (!conceptText.trim() && !imgs.length) throw bad('개념 텍스트나 사진이 필요해요.');
+    var ctx = { unit: unit, grade: grade, design: design, conceptText: conceptText, imageCount: imgs.length };
+    var parts = [{ text: promptReview1(ctx) }];
+    imgs.forEach(function (im) { parts.push({ inlineData: { mimeType: im.mimeType, data: im.data } }); });
+    return { parts: parts, maxTokens: maxOut };
+  }
+  if (step === 'generate') {
+    var r1 = (body.review1 && typeof body.review1 === 'object') ? body.review1 : null;
+    if (!conceptText.trim() && !r1) throw bad('개념 텍스트 또는 1차 검토 결과가 필요해요.');
+    var accepted = Array.isArray(body.accepted) ? body.accepted.slice(0, 12) : [];
+    var ignored = Array.isArray(body.ignored) ? body.ignored.slice(0, 12) : [];
+    var ctx2 = { unit: unit, grade: grade, design: design, conceptText: conceptText, accepted: accepted, ignored: ignored };
+    return { parts: [{ text: promptGenerate(ctx2) }], maxTokens: maxOut };
+  }
+  // review2
+  var note = body.note;
+  if (!note || typeof note !== 'object' || Array.isArray(note) || !Array.isArray(note.sections) || !note.sections.length) throw bad('검토할 노트(note.sections)가 필요해요.');
+  var noteJson = JSON.stringify(note).slice(0, 60000);
+  var ctx3 = { unit: unit, grade: grade, design: design, note: JSON.parse(noteJson) };
+  return { parts: [{ text: promptReview2(ctx3) }], maxTokens: maxOut };
+}
+
+/* ---------------- JSON 추출 (코드펜스 제거 + 약한 구문 오류 보정) ---------------- */
+function stripFences(text) {
+  var t = String(text == null ? '' : text).replace(/^\uFEFF/, '').trim();
+  t = t.replace(/```[a-zA-Z0-9_-]*\s*/g, '').replace(/```/g, '');
+  t = t.replace(/'''[a-zA-Z0-9_-]*\s*/g, '');
+  return t.trim();
+}
+function sliceObject(t) {
+  var start = t.indexOf('{'); if (start < 0) return null;
+  var depth = 0, inStr = false, escp = false;
+  for (var i = start; i < t.length; i++) {
+    var ch = t[i];
+    if (inStr) { if (escp) escp = false; else if (ch === '\\') escp = true; else if (ch === '"') inStr = false; continue; }
+    if (ch === '"') { inStr = true; continue; }
+    if (ch === '{') depth++;
+    else if (ch === '}') { depth--; if (depth === 0) return t.slice(start, i + 1); }
+  }
+  return null;
+}
+function repair(s) { return String(s).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '').replace(/\u00A0/g, ' ').replace(/,\s*([}\]])/g, '$1'); }
+function extractJson(text) {
+  var cleaned = stripFences(text);
+  if (!cleaned) return null;
+  var sliced = sliceObject(cleaned);
+  var cands = [];
+  if (sliced) cands.push(sliced);
+  cands.push(cleaned);
+  for (var i = 0; i < cands.length; i++) {
+    try { return JSON.parse(cands[i]); } catch (e) {}
+    try { return JSON.parse(repair(cands[i])); } catch (e2) {}
+  }
+  return null;
+}
+
+/* ---------------- Gemini 호출 ---------------- */
+async function callGemini(apiKey, model, plan, retryNote) {
+  var parts = plan.parts.slice();
+  if (retryNote) parts.push({ text: retryNote });
+  var url = API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
+  var reqBody = {
+    systemInstruction: { parts: [{ text: SYSTEM }] },
+    contents: [{ role: 'user', parts: parts }],
+    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: plan.maxTokens }
+  };
+  var ctrl = new AbortController();
+  var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
+  var resp;
+  try {
+    resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(reqBody), signal: ctrl.signal });
+  } catch (e) {
+    clearTimeout(timer);
+    var ne = new Error(e && e.name === 'AbortError' ? 'Gemini 응답이 너무 오래 걸려 시간을 초과했어요. 다시 시도해 주세요.' : 'Gemini 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
+    ne.code = e && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';
+    ne.status = e && e.name === 'AbortError' ? 504 : 502;
+    throw ne;
+  }
+  clearTimeout(timer);
+  var rawText = '';
+  try { rawText = await resp.text(); } catch (e) {}
+  var json = null; try { json = JSON.parse(rawText); } catch (e) {}
+  if (!resp.ok) {
+    var apiErr = (json && json.error) ? json.error : {};
+    var status = String(apiErr.status || ('HTTP_' + resp.status));
+    var baseMsg = apiErr.message || ('Gemini API 오류 (HTTP ' + resp.status + ')');
+    var code = 'UPSTREAM_ERROR', msg = baseMsg;
+    if (resp.status === 429 || status === 'RESOURCE_EXHAUSTED') { code = 'RATE_LIMIT'; msg = '무료 사용량 한도에 닿았거나 요청이 잠시 몰렸어요.'; }
+    else if (resp.status === 400 && /api key/i.test(baseMsg)) { code = 'BAD_KEY'; msg = 'GEMINI_API_KEY가 올바르지 않아요. Vercel 환경변수 값을 다시 확인해 주세요.'; }
+    else if (resp.status === 403) { code = 'BAD_KEY'; msg = 'API 키 권한이 없거나 Generative Language API가 꺼져 있어요.'; }
+    else if (resp.status === 404) { code = 'BAD_MODEL'; msg = '모델 이름(' + model + ')을 찾을 수 없어요. GEMINI_MODEL 환경변수를 확인해 주세요.'; }
+    var ue = new Error(msg); ue.code = code; ue.status = resp.status === 429 ? 429 : 502; throw ue;
+  }
+  var pf = json && json.promptFeedback;
+  if (pf && pf.blockReason) { var se = new Error('입력 내용이 안전 필터에 걸려 답하지 못했어요 (' + pf.blockReason + ').'); se.code = 'SAFETY'; se.status = 502; throw se; }
+  var cand = json && json.candidates && json.candidates[0];
+  if (cand && cand.finishReason === 'SAFETY') { var se2 = new Error('AI가 안전 정책 때문에 답을 만들지 못했어요.'); se2.code = 'SAFETY'; se2.status = 502; throw se2; }
+  var text = '';
+  if (cand && cand.content && Array.isArray(cand.content.parts)) {
+    text = cand.content.parts.filter(function (p) { return p && !p.thought && typeof p.text === 'string'; }).map(function (p) { return p.text; }).join('');
+  }
+  var usage = (json && json.usageMetadata) ? { promptTokens: json.usageMetadata.promptTokenCount || null, candidateTokens: json.usageMetadata.candidatesTokenCount || null, totalTokens: json.usageMetadata.totalTokenCount || null } : null;
+  return { parsed: extractJson(text), text: text, finish: cand && cand.finishReason, truncated: !!(cand && cand.finishReason === 'MAX_TOKENS'), rawHead: String(text || '').slice(0, 500), usage: usage };
+}
+
+/* ---------------- 단계별 응답 검증 ---------------- */
+function validateStep(step, parsed) {
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, reason: 'JSON 객체를 찾지 못했어요', message: 'AI 응답에서 JSON 객체를 찾지 못했어요.' };
+  if (step === 'review1') {
+    var o = (parsed.review1 && typeof parsed.review1 === 'object') ? parsed.review1 : parsed;
+    var issues = Array.isArray(o.issues) ? o.issues : (Array.isArray(o.problems) ? o.problems : null);
+    if (!issues) return { ok: false, reason: 'issues 배열이 없어요', message: '1차 검토 응답에 issues 배열이 없어요.' };
+    return { ok: true, data: { summary: String(o.summary || ''), issues: issues.filter(function (x) { return x && typeof x === 'object'; }) } };
+  }
+  if (step === 'generate') {
+    var n = (parsed.note && typeof parsed.note === 'object') ? parsed.note : parsed;
+    if (!Array.isArray(n.sections) || !n.sections.length) return { ok: false, reason: 'sections 배열이 없어요', message: '노트 응답에 sections 배열이 없어요.' };
+    return { ok: true, data: n };
+  }
+  var r = (parsed.review2 && typeof parsed.review2 === 'object') ? parsed.review2 : parsed;
+  if (!r.verdict && !r.checks && !r.summary && !r.autoFixes) return { ok: false, reason: '검토 항목이 없어요', message: '2차 검토 응답에 verdict·checks 같은 항목이 없어요.' };
+  return { ok: true, data: r };
+}
+
+function send(res, status, obj) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.end(JSON.stringify(obj));
+}
+
+/* ---------------- 핸들러 ---------------- */
+module.exports = async function handler(req, res) {
+  res.setHeader('Cache-Control', 'no-store');
+  if (req.method === 'OPTIONS') { res.statusCode = 204; res.end(); return; }
+  if (req.method !== 'POST') return send(res, 405, { ok: false, code: 'METHOD_NOT_ALLOWED', message: 'POST 요청만 받아요.' });
+
+  var body = req.body;
+  if (typeof body === 'string') { try { body = JSON.parse(body); } catch (e) { body = null; } }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return send(res, 400, { ok: false, code: 'BAD_REQUEST', message: '요청 본문(JSON)을 읽지 못했어요.' });
+
+  var step = body.step;
+  if (['review1', 'generate', 'review2'].indexOf(step) < 0) return send(res, 400, { ok: false, code: 'BAD_STEP', message: 'step은 "review1", "generate", "review2" 중 하나여야 해요.' });
+
+  var apiKey = process.env.GEMINI_API_KEY;
+  var model = String(process.env.GEMINI_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+
+  if (!apiKey) {
+    return send(res, 200, {
+      ok: false, code: 'NO_API_KEY',
+      message: '자동 AI 모드를 쓰려면 Vercel 환경변수 GEMINI_API_KEY에 무료 Gemini API 키가 필요해요.',
+      modelDefault: DEFAULT_MODEL, model: model, setup: SETUP_GUIDE,
+      fallback: { mode: 'copy', label: '복붙 AI 모드로 바로 체험하기' }
+    });
+  }
+
+  var plan;
+  try { plan = buildPlan(step, body); }
+  catch (err) { return send(res, err.httpStatus || 400, { ok: false, code: err.code || 'BAD_REQUEST', message: err.message }); }
+
+  try {
+    var out = await callGemini(apiKey, model, plan, null);
+    var check = validateStep(step, out.parsed);
+    if (!check.ok) {
+      out = await callGemini(apiKey, model, plan, '이전 응답을 JSON으로 읽지 못했거나 스키마가 맞지 않았습니다(' + check.reason + '). 설명·코드펜스 없이 스키마에 맞는 JSON 객체 하나만 다시 출력하세요.');
+      check = validateStep(step, out.parsed);
+    }
+    if (!check.ok) {
+      return send(res, 502, { ok: false, code: out.truncated ? 'TRUNCATED' : 'BAD_JSON', message: out.truncated ? '응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.' : 'AI가 유효한 JSON을 돌려주지 않았어요.', detail: out.rawHead });
+    }
+    return send(res, 200, { ok: true, step: step, model: model, data: check.data, usage: out.usage || null });
+  } catch (err) {
+    return send(res, err.status || 502, { ok: false, code: err.code || 'UPSTREAM_ERROR', message: err.message || 'Gemini 호출 중 문제가 생겼어요.' });
+  }
+};
+
+/* 테스트용 내보내기 (Vercel 런타임에는 영향 없음) */
+module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, DEFAULT_MODEL: DEFAULT_MODEL };
