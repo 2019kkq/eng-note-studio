@@ -1208,7 +1208,7 @@
           try { data = JSON.parse(txt); } catch (e) { data = null; }
           if (!data || typeof data !== 'object') {
             var noApi = (res.status === 404 || res.status === 405 || res.status === 501);
-            var err = new Error(noApi ? '이 주소에는 /api/note 서버가 없어요.' : ('서버 응답을 읽지 못했어요 (HTTP ' + res.status + ').'));
+            var err = new Error(noApi ? '이 주소에는 /api/note 서버가 없어요.' : (res.status === 504 ? 'AI 서버가 제한 시간 안에 답을 끝내지 못했어요 (HTTP 504). 잠시 뒤 다시 시도해 주세요.' : ('서버 응답을 읽지 못했어요 (HTTP ' + res.status + ').')));
             err.code = noApi ? 'NO_ENDPOINT' : ('HTTP_' + res.status);
             throw err;
           }
@@ -1230,6 +1230,13 @@
 
   function normalizeApiError(err, step) {
     return { step: step, code: (err && err.code) ? String(err.code) : 'UNKNOWN', message: (err && err.message) || '알 수 없는 문제가 생겼어요.', raw: err && err.detail ? String(err.detail).slice(0, 400) : '', modelDefault: err && err.modelDefault };
+  }
+
+  /* 응답에 어떤 모델이 답했는지 알려 주면 토스트에 짧게 덧붙인다 (예비 모델로 자동 전환됐을 때 표시) */
+  function modelNote(res) {
+    if (!res || !res.model) return '';
+    var th = res.thinking && res.thinking.level ? ' · thinking ' + res.thinking.level : '';
+    return ' · ' + res.model + (res.fallbackUsed ? ' (예비 모델 자동 전환)' : '') + th;
   }
 
   function errorHtml(err, step) {
@@ -1287,7 +1294,7 @@
       state.maxStep = Math.max(state.maxStep, 4);
     } catch (err) { state.apiError = normalizeApiError(err, 'review1'); }
     state.loading = null; render();
-    if (state.review1) toast('🤖 1차 검토 완료 — 지적 ' + state.review1.issues.length + '건');
+    if (state.review1) toast('🤖 1차 검토 완료 — 지적 ' + state.review1.issues.length + '건' + modelNote(typeof res !== 'undefined' ? res : null));
   }
   async function runAutoGenerate() {
     if (state.loading || !state.review1) return;
@@ -1301,7 +1308,7 @@
       state.maxStep = Math.max(state.maxStep, 6);
     } catch (err) { state.apiError = normalizeApiError(err, 'generate'); }
     state.loading = null; render();
-    if (state.note) toast('🤖 노트 작성 완료!');
+    if (state.note) toast('🤖 노트 작성 완료!' + modelNote(typeof res !== 'undefined' ? res : null));
   }
   async function runAutoReview2() {
     if (state.loading || !state.note) return;
@@ -1314,7 +1321,7 @@
       state.maxStep = Math.max(state.maxStep, 7);
     } catch (err) { state.apiError = normalizeApiError(err, 'review2'); }
     state.loading = null; render();
-    if (state.review2) toast('🤖 2차 검토 완료!');
+    if (state.review2) toast('🤖 2차 검토 완료!' + modelNote(typeof res !== 'undefined' ? res : null));
   }
 
   /* ============================================================

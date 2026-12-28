@@ -38,7 +38,7 @@ eng-note-studio/
 2. **API 키 만들기 (Get API key)** → 새 프로젝트로 키를 만들어요
 3. `AIza…` 로 시작하는 키를 복사
 
-> 2026-12 기준 Google AI Studio **무료 티어**에서 쓸 수 있는 최신 고성능 모델은 **`gemini-helium`** (2026-12-18 출시 · 이미지 입력 지원 · 무료)입니다. 이 앱의 **기본 모델**이에요. 다른 무료 모델로 바꾸려면 `gemini-4-hydrogen`, `gemini-3.8-flash`, `gemini-3.5-flash-lite`를 쓰면 되고, 유료 최상급은 `gemini-4-carbon`, `gemini-4-neon`입니다. (`gemini-2.5-flash`·`gemini-2.5-pro`는 2026-10-20 종료돼 쓰지 않아요.)
+> 2026-12 기준 Google AI Studio **무료 티어**에서 쓸 수 있는 최신 고성능 모델은 **`gemini-helium`** (2026-12-18 출시 · 이미지 입력 지원 · 무료)입니다. 이 앱의 **기본 모델**이에요. `gemini-helium`이 `high demand` 등으로 응답하지 못하면 `gemini-4-hydrogen` → `gemini-3.8-flash` 순서로 자동으로 넘어가요. (`GEMINI_MODEL`로 다른 모델을 먼저 쓰게 할 수 있어요. 유료 최상급은 `gemini-4-carbon`, `gemini-4-neon`이고, `gemini-2.5-flash`·`gemini-2.5-pro`는 2026-10-20 종료돼 쓰지 않아요.)
 
 ### ② Vercel에 올리고 환경변수 넣기 (2분)
 
@@ -154,11 +154,15 @@ vercel dev                # → http://localhost:3000
 | `review2` | `{ unit, grade, design, note }` | `{ verdict:"pass"\|"revise", score, summary, checks[5], issues[], autoFixes[], note? }` |
 
 - `grade`는 학년을 나누지 않고 항상 `고1~3 전체`로 정규화해요(예전 `고1`·`고2`·`고3` 값이나 저장값이 들어와도 오류 없이 통합 기준으로 매핑).
-- 성공: `200 { ok:true, step, model, data, usage }`
-- 키 없음: `200 { ok:false, code:"NO_API_KEY", message, setup[3], modelDefault:"gemini-helium" }`
+- 성공: `200 { ok:true, step, model, modelDefault, fallbackUsed, thinking:{requested,level}, attempts[], data, usage }`
+- 키 없음: `200 { ok:false, code:"NO_API_KEY", message, setup[3], modelDefault:"gemini-helium", models[3] }`
 - 잘못된 요청: `400 { ok:false, code:"BAD_REQUEST"\|"BAD_STEP" }`
-- AI 응답이 JSON이 아니면: 자동으로 **한 번 교정 요청** 후 `502 { ok:false, code:"BAD_JSON"\|"TRUNCATED"\|"BAD_SCHEMA", detail }`
-- 사용량 한도: `429 { ok:false, code:"RATE_LIMIT" }` · 시간 초과: `504 TIMEOUT` · 잘못된 키/모델: `502 BAD_KEY·BAD_MODEL`
+- AI 응답이 JSON이 아니면: 같은 모델에 **한 번 교정 요청** → 그래도 안 맞으면 다음 예비 모델로 넘어감. 모두 실패하면 `502 { ok:false, code:"BAD_JSON"\|"TRUNCATED"\|"BAD_SCHEMA", detail }`
+- 사용량 한도: `429 { ok:false, code:"RATE_LIMIT" }` · 모두 붐빔/초과: `503 { ok:false, code:"OVERLOADED"\|"TIMEOUT", message, attempts[] }` · 잘못된 키: `502 BAD_KEY`
+
+**모델 자동 예비 전환**: 기본 순서 `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash`. (`GEMINI_MODEL`을 따로 넣으면 그 모델을 먼저 시도한 뒤 위 예비 모델을 중복 없이 이어서 시도해요.) HTTP 429·5xx, `high demand`·`overloaded`·`timeout`·`not found/unsupported` 메시지가 나오면 다음 모델로 자동 전환해요. 시도별 타임아웃은 `review1·review2` 25초 / `generate` 28초이고 전체 예산은 57초(Vercel `maxDuration: 60`초 안)라서, 한 모델이 멈춰도 Vercel 504 대신 예비 모델이 답하거나 JSON 오류로 깔끔하게 끝나요.
+
+**thinking(추론) 설정**: 정확도가 중요하므로 추론을 끄지 않고 `generationConfig.thinkingConfig.thinkingLevel`을 `MEDIUM`(정확도를 지키면서 기본 HIGH보다 빠른 단계)으로 보내요. 환경변수 `GEMINI_THINKING_LEVEL`(LOW/MEDIUM/HIGH/XHIGH)로 바꿀 수 있고, 모델이 thinking 설정을 400으로 거부하면 같은 모델을 설정만 빼고 한 번 더 시도해요.
 
 `api/note.js`는 이미지가 4장을 넘거나 3.6MB(base64)를 넘으면 조용히 빼고, 텍스트는 18,000자로 잘라서 Gemini에 보내요. 함수 최대 실행 시간은 `vercel.json`의 `maxDuration: 60`초예요.
 

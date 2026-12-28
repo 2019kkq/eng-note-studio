@@ -3,21 +3,54 @@
    POST { step: "review1" | "generate" | "review2", ... }
 
    · API 키는 process.env.GEMINI_API_KEY 에서만 읽습니다 (브라우저에 절대 노출 X)
-   · 모델: process.env.GEMINI_MODEL || "gemini-helium"
-       - 2026-12 기준 무료 티어에서 가장 똑똑한 모델이 gemini-helium
-       - gemini-2.5-flash / gemini-2.5-pro 는 2026-10-20 서비스 종료(더 이상 사용 불가)
+   · 모델: process.env.GEMINI_MODEL || "gemini-helium" → 실패하면 자동으로 예비 모델로 전환
+       기본 순서: gemini-helium → gemini-4-hydrogen → gemini-3.8-flash
+       (GEMINI_MODEL 이 설정돼 있으면 그 모델을 먼저, 그다음 예비 모델들을 중복 없이 시도)
+       · 429·5xx·'high demand'·overloaded·timeout·not found/unsupported 이면 다음 모델로 넘어갑니다.
+       · 시도마다 AbortController 타임아웃을 두어, 한 모델이 멈춰도 Vercel 60초 안에
+         예비 모델이 이어서 답할 수 있게 합니다 (전체 예산 57초).
+   · thinking(추론) 설정: 정확도를 위해 추론을 끄지 않고 thinkingLevel 을 명시합니다.
+       기본 MEDIUM (모델 기본값 HIGH 보다 빠르면서 정확도를 지키는 수준)
+       · 모델이 thinking 설정을 400 으로 거부하면 같은 모델을 thinking 설정만 빼고 한 번 더 시도합니다.
+       · 환경변수 GEMINI_THINKING_LEVEL(LOW|MEDIUM|HIGH|XHIGH)로 바꿀 수 있습니다.
    · 키가 없으면 HTTP 200 + { ok:false, code:"NO_API_KEY", setup:[...] } 로
      친절한 설정 가이드를 돌려줍니다 (클라이언트가 안내 카드 + 복붙 모드 전환 버튼 표시)
    ============================================================ */
 'use strict';
 
 var DEFAULT_MODEL = 'gemini-helium';
+var FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
 var API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 var MAX_CONCEPT = 18000;
 var MAX_IMAGES = 4;
 var MAX_IMAGE_B64 = 3600000;
-var TIMEOUT_MS = 55000;
+/* Vercel maxDuration 60초 안에서 JSON 응답을 끝까지 돌려주기 위한 시간 예산 */
+var TOTAL_BUDGET_MS = 57000;
+var ATTEMPT_TIMEOUT_MS = { review1: 25000, review2: 25000, generate: 28000 };
+var MIN_ATTEMPT_MS = 8000;
+/* 정확도 우선: 추론은 끄지 않는다. MEDIUM 은 기본(HIGH)보다 빠르면서 정확도를 지키는 단계. */
+var THINKING_LEVELS = { review1: 'MEDIUM', review2: 'MEDIUM', generate: 'MEDIUM' };
+var VALID_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
+var RETRYABLE_HTTP = { 429: true, 500: true, 502: true, 503: true, 504: true };
+var RETRYABLE_TEXT = /high demand|overload|temporarily|try again|timeout|timed? ?out|aborted|deadline|unavailable|not found|unsupported|not supported|resource_exhausted|internal error|service error/i;
 var MAX_TOKENS = { review1: 8192, generate: 32768, review2: 32768 };
+
+function buildModelChain(envModel) {
+  var first = String(envModel == null ? '' : envModel).trim() || DEFAULT_MODEL;
+  var list = [first].concat(FALLBACK_MODELS);
+  var out = [];
+  for (var i = 0; i < list.length; i++) {
+    var m = String(list[i] == null ? '' : list[i]).trim();
+    if (m && out.indexOf(m) < 0) out.push(m);
+  }
+  return out;
+}
+
+function resolveThinkingLevel(step, override) {
+  var v = String(override || (typeof process !== 'undefined' && process.env && process.env.GEMINI_THINKING_LEVEL) || '').trim().toUpperCase();
+  if (v && VALID_THINKING_LEVELS.indexOf(v) >= 0) return v;
+  return THINKING_LEVELS[step] || 'MEDIUM';
+}
 
 var SYSTEM = '너는 대한민국 고등학교 내신 영어 어법·문법 전문가이자 학습 노트 설계자다. 반드시 설명 문장이나 마크다운 코드펜스 없이, 요청한 스키마에 맞는 유효한 JSON 객체 하나만 출력한다.';
 
@@ -275,53 +308,107 @@ function extractJson(text) {
   return null;
 }
 
-/* ---------------- Gemini 호출 ---------------- */
-async function callGemini(apiKey, model, plan, retryNote) {
+/* ---------------- Gemini 호출 (1회 시도) ---------------- */
+function makeErr(msg, code, opts) {
+  var e = new Error(msg);
+  e.code = code;
+  e.retryable = !!(opts && opts.retryable);
+  e.upstreamStatus = opts && opts.upstreamStatus != null ? opts.upstreamStatus : null;
+  e.thinkingIssue = !!(opts && opts.thinkingIssue);
+  e.elapsedMs = opts && opts.elapsedMs != null ? opts.elapsedMs : null;
+  return e;
+}
+
+/* 업스트림 오류를 '다음 모델로 넘어갈지(retryable)' 기준으로 분류한다. */
+function classifyUpstream(status, statusText, baseMsg, model) {
+  var s = String(statusText || '');
+  var text = String(baseMsg || '');
+  if (status === 400 && /thinking/i.test(text)) {
+    return { code: 'THINKING_UNSUPPORTED', retryable: true, thinkingIssue: true, message: '모델(' + model + ')이 thinking 설정을 받지 않았어요: ' + text };
+  }
+  if (status === 429 || s === 'RESOURCE_EXHAUSTED') {
+    return { code: 'RATE_LIMIT', retryable: true, message: '무료 사용량 한도에 닿았거나 요청이 잠시 몰렸어요. (' + model + ') ' + text };
+  }
+  if ((status === 400 || status === 401) && /api key/i.test(text)) {
+    return { code: 'BAD_KEY', retryable: false, message: 'GEMINI_API_KEY가 올바르지 않아요. Vercel 환경변수 값을 다시 확인해 주세요.' };
+  }
+  if (status === 403) {
+    return { code: 'BAD_KEY', retryable: false, message: 'API 키 권한이 없거나 Generative Language API가 꺼져 있어요.' };
+  }
+  if (status === 404 || /not found|not supported|unsupported/i.test(text)) {
+    return { code: 'BAD_MODEL', retryable: true, message: '모델(' + model + ')을 이 API 주소에서 쓸 수 없어요: ' + text };
+  }
+  if (RETRYABLE_HTTP[status] || RETRYABLE_TEXT.test(text)) {
+    var code = status === 503 ? 'OVERLOADED' : (status === 504 ? 'UPSTREAM_TIMEOUT' : 'UPSTREAM_ERROR');
+    return { code: code, retryable: true, message: '모델(' + model + ')이 응답하지 못했어요 (HTTP ' + status + '): ' + text };
+  }
+  return { code: 'UPSTREAM_ERROR', retryable: false, message: '모델(' + model + ') API 오류 (HTTP ' + status + '): ' + text };
+}
+
+async function callGemini(apiKey, model, plan, retryNote, opts) {
+  opts = opts || {};
+  var timeoutMs = opts.timeoutMs || 25000;
   var parts = plan.parts.slice();
   if (retryNote) parts.push({ text: retryNote });
   var url = API_BASE + '/' + encodeURIComponent(model) + ':generateContent';
+  var genConfig = { responseMimeType: 'application/json', maxOutputTokens: plan.maxTokens };
+  var thinkingLevel = opts.useThinking === false ? null : (opts.thinkingLevel || null);
+  if (thinkingLevel) genConfig.thinkingConfig = { thinkingLevel: thinkingLevel };
   var reqBody = {
     systemInstruction: { parts: [{ text: SYSTEM }] },
     contents: [{ role: 'user', parts: parts }],
-    generationConfig: { responseMimeType: 'application/json', maxOutputTokens: plan.maxTokens }
+    generationConfig: genConfig
   };
   var ctrl = new AbortController();
-  var timer = setTimeout(function () { ctrl.abort(); }, TIMEOUT_MS);
-  var resp;
+  var timedOut = false;
+  var timer = setTimeout(function () { timedOut = true; ctrl.abort(); }, timeoutMs);
+  var startedAt = Date.now();
+  var resp = null, rawText = '';
   try {
     resp = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey }, body: JSON.stringify(reqBody), signal: ctrl.signal });
+    rawText = await resp.text();
   } catch (e) {
     clearTimeout(timer);
-    var ne = new Error(e && e.name === 'AbortError' ? 'Gemini 응답이 너무 오래 걸려 시간을 초과했어요. 다시 시도해 주세요.' : 'Gemini 서버에 연결하지 못했어요. 잠시 뒤 다시 시도해 주세요.');
-    ne.code = e && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';
-    ne.status = e && e.name === 'AbortError' ? 504 : 502;
-    throw ne;
+    var isAbort = timedOut || (e && (e.name === 'AbortError' || e.code === 'ABORT_ERR'));
+    var ne = makeErr(
+      isAbort ? '모델(' + model + ') 응답이 ' + Math.round(timeoutMs / 1000) + '초 안에 오지 않아 시간 초과했어요.' : '모델(' + model + ') 서버에 연결하지 못했어요.',
+      isAbort ? 'TIMEOUT' : 'NETWORK', { retryable: true, elapsedMs: Date.now() - startedAt });
+    return { ok: false, error: ne, thinkingUsed: null };
   }
   clearTimeout(timer);
-  var rawText = '';
-  try { rawText = await resp.text(); } catch (e) {}
+  var elapsed = Date.now() - startedAt;
+  var thinkingUsed = thinkingLevel ? thinkingLevel : 'default';
   var json = null; try { json = JSON.parse(rawText); } catch (e) {}
   if (!resp.ok) {
     var apiErr = (json && json.error) ? json.error : {};
-    var status = String(apiErr.status || ('HTTP_' + resp.status));
-    var baseMsg = apiErr.message || ('Gemini API 오류 (HTTP ' + resp.status + ')');
-    var code = 'UPSTREAM_ERROR', msg = baseMsg;
-    if (resp.status === 429 || status === 'RESOURCE_EXHAUSTED') { code = 'RATE_LIMIT'; msg = '무료 사용량 한도에 닿았거나 요청이 잠시 몰렸어요.'; }
-    else if (resp.status === 400 && /api key/i.test(baseMsg)) { code = 'BAD_KEY'; msg = 'GEMINI_API_KEY가 올바르지 않아요. Vercel 환경변수 값을 다시 확인해 주세요.'; }
-    else if (resp.status === 403) { code = 'BAD_KEY'; msg = 'API 키 권한이 없거나 Generative Language API가 꺼져 있어요.'; }
-    else if (resp.status === 404) { code = 'BAD_MODEL'; msg = '모델 이름(' + model + ')을 찾을 수 없어요. GEMINI_MODEL 환경변수를 확인해 주세요.'; }
-    var ue = new Error(msg); ue.code = code; ue.status = resp.status === 429 ? 429 : 502; throw ue;
+    var cls = classifyUpstream(resp.status, apiErr.status, apiErr.message || ('HTTP ' + resp.status), model);
+    var ue = makeErr(cls.message, cls.code, { retryable: cls.retryable, thinkingIssue: cls.thinkingIssue, upstreamStatus: resp.status, elapsedMs: elapsed });
+    return { ok: false, error: ue, thinkingUsed: thinkingUsed };
   }
   var pf = json && json.promptFeedback;
-  if (pf && pf.blockReason) { var se = new Error('입력 내용이 안전 필터에 걸려 답하지 못했어요 (' + pf.blockReason + ').'); se.code = 'SAFETY'; se.status = 502; throw se; }
+  if (pf && pf.blockReason) {
+    return { ok: false, error: makeErr('입력 내용이 안전 필터에 걸려 답하지 못했어요 (' + pf.blockReason + ').', 'SAFETY', { retryable: false, elapsedMs: elapsed }), thinkingUsed: thinkingUsed };
+  }
   var cand = json && json.candidates && json.candidates[0];
-  if (cand && cand.finishReason === 'SAFETY') { var se2 = new Error('AI가 안전 정책 때문에 답을 만들지 못했어요.'); se2.code = 'SAFETY'; se2.status = 502; throw se2; }
+  if (cand && cand.finishReason === 'SAFETY') {
+    return { ok: false, error: makeErr('AI가 안전 정책 때문에 답을 만들지 못했어요.', 'SAFETY', { retryable: false, elapsedMs: elapsed }), thinkingUsed: thinkingUsed };
+  }
   var text = '';
   if (cand && cand.content && Array.isArray(cand.content.parts)) {
     text = cand.content.parts.filter(function (p) { return p && !p.thought && typeof p.text === 'string'; }).map(function (p) { return p.text; }).join('');
   }
-  var usage = (json && json.usageMetadata) ? { promptTokens: json.usageMetadata.promptTokenCount || null, candidateTokens: json.usageMetadata.candidatesTokenCount || null, totalTokens: json.usageMetadata.totalTokenCount || null } : null;
-  return { parsed: extractJson(text), text: text, finish: cand && cand.finishReason, truncated: !!(cand && cand.finishReason === 'MAX_TOKENS'), rawHead: String(text || '').slice(0, 500), usage: usage };
+  var usage = (json && json.usageMetadata) ? {
+    promptTokens: json.usageMetadata.promptTokenCount || null,
+    candidateTokens: json.usageMetadata.candidatesTokenCount || null,
+    thoughtTokens: json.usageMetadata.thoughtsTokenCount || null,
+    totalTokens: json.usageMetadata.totalTokenCount || null
+  } : null;
+  return {
+    ok: true,
+    thinkingUsed: thinkingUsed,
+    elapsedMs: elapsed,
+    out: { parsed: extractJson(text), text: text, finish: cand && cand.finishReason, truncated: !!(cand && cand.finishReason === 'MAX_TOKENS'), rawHead: String(text || '').slice(0, 500), usage: usage }
+  };
 }
 
 /* ---------------- 단계별 응답 검증 ---------------- */
@@ -341,6 +428,90 @@ function validateStep(step, parsed) {
   var r = (parsed.review2 && typeof parsed.review2 === 'object') ? parsed.review2 : parsed;
   if (!r.verdict && !r.checks && !r.summary && !r.autoFixes) return { ok: false, reason: '검토 항목이 없어요', message: '2차 검토 응답에 verdict·checks 같은 항목이 없어요.' };
   return { ok: true, data: r };
+}
+
+/* ---------------- 모델 체인 실행: 실패하면 다음 모델로 자동 전환 ---------------- */
+async function generateValid(apiKey, chain, step, plan, opts) {
+  opts = opts || {};
+  var budgetMs = opts.totalBudgetMs || TOTAL_BUDGET_MS;
+  var attemptCap = opts.attemptCapMs || ATTEMPT_TIMEOUT_MS[step] || 25000;
+  var minAttempt = opts.minAttemptMs != null ? opts.minAttemptMs : MIN_ATTEMPT_MS;
+  var baseLevel = resolveThinkingLevel(step, opts.thinkingLevel);
+  var startedAt = Date.now();
+  var attempts = [];
+  var lastErr = null;
+  var noThinking = {};
+  function remaining() { return budgetMs - (Date.now() - startedAt); }
+
+  for (var i = 0; i < chain.length; i++) {
+    var model = chain[i];
+    var rem = remaining();
+    if (rem < minAttempt) { attempts.push({ model: model, outcome: 'SKIPPED_NO_TIME', ms: 0 }); continue; }
+    var timeoutMs = Math.min(attemptCap, rem - 500);
+    var useThinking = !noThinking[model];
+    var level = useThinking ? baseLevel : null;
+    var t0 = Date.now();
+    var r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutMs, thinkingLevel: level });
+
+    /* 모델이 thinking 설정을 거부(400)하면 추론을 끄는 대신 '설정 없음(모델 기본값)'으로 같은 모델을 한 번 더 시도 */
+    if (!r.ok && r.error.thinkingIssue && useThinking) {
+      noThinking[model] = true;
+      attempts.push({ model: model, outcome: 'THINKING_RETRY', ms: Date.now() - t0, status: r.error.upstreamStatus, thinking: level });
+      rem = remaining();
+      if (rem < minAttempt) { lastErr = r.error; continue; }
+      timeoutMs = Math.min(attemptCap, rem - 500);
+      t0 = Date.now();
+      r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutMs, thinkingLevel: null });
+    }
+
+    if (!r.ok) {
+      lastErr = r.error;
+      attempts.push({ model: model, outcome: r.error.code, status: r.error.upstreamStatus, ms: Date.now() - t0, thinking: r.thinkingUsed, reason: String(r.error.message || '').slice(0, 200) });
+      if (!r.error.retryable) break;   /* 잘못된 키·안전 필터 등은 다른 모델도 같은 결과라 중단 */
+      continue;
+    }
+
+    var out = r.out;
+    var check = validateStep(step, out.parsed);
+    if (check.ok) {
+      attempts.push({ model: model, outcome: 'OK', ms: Date.now() - t0, thinking: r.thinkingUsed });
+      return { ok: true, model: model, out: out, check: check, attempts: attempts, thinkingUsed: r.thinkingUsed };
+    }
+    if (out.truncated) {
+      attempts.push({ model: model, outcome: 'TRUNCATED', ms: Date.now() - t0, thinking: r.thinkingUsed });
+      lastErr = makeErr('응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.', 'TRUNCATED', { retryable: true, elapsedMs: Date.now() - t0 });
+      continue;
+    }
+    attempts.push({ model: model, outcome: 'BAD_JSON', ms: Date.now() - t0, thinking: r.thinkingUsed, reason: check.reason });
+
+    /* JSON 형식만 어긋난 경우: 같은 모델에 형식 교정을 붙여 한 번 더 (시간이 남을 때만) */
+    var rem2 = remaining();
+    if (rem2 >= minAttempt) {
+      var t1 = Date.now();
+      var r2 = await callGemini(apiKey, model, plan, '이전 응답을 JSON으로 읽지 못했거나 스키마가 맞지 않았습니다(' + check.reason + '). 설명·코드펜스 없이 스키마에 맞는 JSON 객체 하나만 다시 출력하세요.', { timeoutMs: Math.min(attemptCap, rem2 - 500), thinkingLevel: noThinking[model] ? null : baseLevel });
+      if (r2.ok) {
+        var check2 = validateStep(step, r2.out.parsed);
+        if (check2.ok) {
+          attempts.push({ model: model, outcome: 'OK_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed });
+          return { ok: true, model: model, out: r2.out, check: check2, attempts: attempts, thinkingUsed: r2.thinkingUsed };
+        }
+        attempts.push({ model: model, outcome: r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: check2.reason });
+        lastErr = makeErr(r2.out.truncated ? '응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.' : 'AI가 유효한 JSON을 돌려주지 않았어요.', r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON', { retryable: true, elapsedMs: Date.now() - t1 });
+      } else {
+        lastErr = r2.error;
+        attempts.push({ model: model, outcome: r2.error.code, status: r2.error.upstreamStatus, ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: String(r2.error.message || '').slice(0, 200) });
+        if (!r2.error.retryable) break;
+      }
+    }
+    /* 이 모델은 형식이 계속 안 맞으니 다음 예비 모델로 */
+  }
+  return { ok: false, error: lastErr, attempts: attempts };
+}
+
+function failureHttpStatus(code) {
+  if (code === 'RATE_LIMIT') return 429;
+  if (code === 'OVERLOADED' || code === 'TIMEOUT' || code === 'UPSTREAM_TIMEOUT' || code === 'NETWORK') return 503;
+  return 502;
 }
 
 function send(res, status, obj) {
@@ -363,13 +534,14 @@ module.exports = async function handler(req, res) {
   if (['review1', 'generate', 'review2'].indexOf(step) < 0) return send(res, 400, { ok: false, code: 'BAD_STEP', message: 'step은 "review1", "generate", "review2" 중 하나여야 해요.' });
 
   var apiKey = process.env.GEMINI_API_KEY;
-  var model = String(process.env.GEMINI_MODEL || DEFAULT_MODEL).trim() || DEFAULT_MODEL;
+  var chain = buildModelChain(process.env.GEMINI_MODEL);
+  var primary = chain[0];
 
   if (!apiKey) {
     return send(res, 200, {
       ok: false, code: 'NO_API_KEY',
       message: '자동 AI 모드를 쓰려면 Vercel 환경변수 GEMINI_API_KEY에 무료 Gemini API 키가 필요해요.',
-      modelDefault: DEFAULT_MODEL, model: model, setup: SETUP_GUIDE,
+      modelDefault: DEFAULT_MODEL, model: primary, models: chain, setup: SETUP_GUIDE,
       fallback: { mode: 'copy', label: '복붙 AI 모드로 바로 체험하기' }
     });
   }
@@ -378,21 +550,45 @@ module.exports = async function handler(req, res) {
   try { plan = buildPlan(step, body); }
   catch (err) { return send(res, err.httpStatus || 400, { ok: false, code: err.code || 'BAD_REQUEST', message: err.message }); }
 
-  try {
-    var out = await callGemini(apiKey, model, plan, null);
-    var check = validateStep(step, out.parsed);
-    if (!check.ok) {
-      out = await callGemini(apiKey, model, plan, '이전 응답을 JSON으로 읽지 못했거나 스키마가 맞지 않았습니다(' + check.reason + '). 설명·코드펜스 없이 스키마에 맞는 JSON 객체 하나만 다시 출력하세요.');
-      check = validateStep(step, out.parsed);
-    }
-    if (!check.ok) {
-      return send(res, 502, { ok: false, code: out.truncated ? 'TRUNCATED' : 'BAD_JSON', message: out.truncated ? '응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.' : 'AI가 유효한 JSON을 돌려주지 않았어요.', detail: out.rawHead });
-    }
-    return send(res, 200, { ok: true, step: step, model: model, data: check.data, usage: out.usage || null });
-  } catch (err) {
-    return send(res, err.status || 502, { ok: false, code: err.code || 'UPSTREAM_ERROR', message: err.message || 'Gemini 호출 중 문제가 생겼어요.' });
+  var result = await generateValid(apiKey, chain, step, plan);
+  if (!result.ok) {
+    var le = result.error || makeErr('모든 모델이 응답하지 못했어요.', 'UPSTREAM_ERROR', { retryable: false });
+    var tried = result.attempts.filter(function (a) { return a.outcome !== 'SKIPPED_NO_TIME'; });
+    var lastModel = tried.length ? tried[tried.length - 1].model : chain[chain.length - 1];
+    var triedModels = [];
+    tried.forEach(function (a) { if (triedModels.indexOf(a.model) < 0) triedModels.push(a.model); });
+    var msg = triedModels.length > 1
+      ? 'AI 모델 ' + triedModels.length + '개(' + triedModels.join(', ') + ')를 차례로 시도했지만 마무리하지 못했어요. 마지막 원인(' + lastModel + '): ' + (le.message || '알 수 없는 오류')
+      : 'AI 호출을 마무리하지 못했어요 (' + lastModel + '): ' + (le.message || '알 수 없는 오류');
+    return send(res, failureHttpStatus(le.code), {
+      ok: false, code: le.code || 'UPSTREAM_ERROR', message: msg,
+      detail: le.message || '', model: lastModel, modelsTried: triedModels,
+      thinking: { requested: resolveThinkingLevel(step), level: null },
+      attempts: result.attempts
+    });
   }
+
+  var usedModel = result.model;
+  var requestedThinking = resolveThinkingLevel(step);
+  return send(res, 200, {
+    ok: true, step: step,
+    model: usedModel,
+    modelDefault: primary,
+    fallbackUsed: usedModel !== primary,
+    thinking: { requested: requestedThinking, level: result.thinkingUsed },
+    attempts: result.attempts,
+    data: result.check.data,
+    usage: result.out.usage || null
+  });
 };
 
 /* 테스트용 내보내기 (Vercel 런타임에는 영향 없음) */
-module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, GRADES: GRADES, normGrade: normGrade, DESIGNS: DESIGNS, normDesign: normDesign, DEFAULT_MODEL: DEFAULT_MODEL };
+module.exports._test = {
+  buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson,
+  promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2,
+  GRADES: GRADES, normGrade: normGrade, DESIGNS: DESIGNS, normDesign: normDesign,
+  DEFAULT_MODEL: DEFAULT_MODEL, FALLBACK_MODELS: FALLBACK_MODELS,
+  ATTEMPT_TIMEOUT_MS: ATTEMPT_TIMEOUT_MS, TOTAL_BUDGET_MS: TOTAL_BUDGET_MS, THINKING_LEVELS: THINKING_LEVELS,
+  buildModelChain: buildModelChain, resolveThinkingLevel: resolveThinkingLevel,
+  callGemini: callGemini, generateValid: generateValid, classifyUpstream: classifyUpstream
+};
