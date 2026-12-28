@@ -10,9 +10,10 @@
        · 시도마다 AbortController 타임아웃을 두어, 한 모델이 멈춰도 Vercel 60초 안에
          예비 모델이 이어서 답할 수 있게 합니다 (전체 예산 57초).
    · thinking(추론) 설정: 정확도를 위해 추론을 끄지 않고 thinkingLevel 을 명시합니다.
-       기본 MEDIUM (모델 기본값 HIGH 보다 빠르면서 정확도를 지키는 수준)
+       기본 LOW — 실측 결과 기본값(HIGH)·MEDIUM 은 814자 개념 1차 검토에서 25초 시도 타임아웃을 넘겼고,
+       LOW 는 추론을 켠 채로 남겨 두면서 속도를 확보하는 단계입니다 (minimal/끄기는 쓰지 않음).
        · 모델이 thinking 설정을 400 으로 거부하면 같은 모델을 thinking 설정만 빼고 한 번 더 시도합니다.
-       · 환경변수 GEMINI_THINKING_LEVEL(LOW|MEDIUM|HIGH|XHIGH)로 바꿀 수 있습니다.
+       · 환경변수 GEMINI_THINKING_LEVEL(MEDIUM|HIGH|XHIGH)로 더 깊은 추론을 켤 수 있습니다.
    · 키가 없으면 HTTP 200 + { ok:false, code:"NO_API_KEY", setup:[...] } 로
      친절한 설정 가이드를 돌려줍니다 (클라이언트가 안내 카드 + 복붙 모드 전환 버튼 표시)
    ============================================================ */
@@ -28,8 +29,10 @@ var MAX_IMAGE_B64 = 3600000;
 var TOTAL_BUDGET_MS = 57000;
 var ATTEMPT_TIMEOUT_MS = { review1: 25000, review2: 25000, generate: 28000 };
 var MIN_ATTEMPT_MS = 8000;
-/* 정확도 우선: 추론은 끄지 않는다. MEDIUM 은 기본(HIGH)보다 빠르면서 정확도를 지키는 단계. */
-var THINKING_LEVELS = { review1: 'MEDIUM', review2: 'MEDIUM', generate: 'MEDIUM' };
+/* 정확도 우선: 추론은 끄지 않는다(minimal/끄기 안 씀).
+   실측(2026-12-29 03:09 KST): MEDIUM 은 814자 1차 검토에서 helium·hydrogen 모두 25초 시도 타임아웃.
+   LOW 는 추론을 켠 채로 속도를 확보하는 단계 — 기본값 HIGH/중간값 MEDIUM 보다 가볍지만 여전히 thinking 모드. */
+var THINKING_LEVELS = { review1: 'LOW', review2: 'LOW', generate: 'LOW' };
 var VALID_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
 var RETRYABLE_HTTP = { 429: true, 500: true, 502: true, 503: true, 504: true };
 var RETRYABLE_TEXT = /high demand|overload|temporarily|try again|timeout|timed? ?out|aborted|deadline|unavailable|not found|unsupported|not supported|resource_exhausted|internal error|service error/i;
@@ -49,7 +52,7 @@ function buildModelChain(envModel) {
 function resolveThinkingLevel(step, override) {
   var v = String(override || (typeof process !== 'undefined' && process.env && process.env.GEMINI_THINKING_LEVEL) || '').trim().toUpperCase();
   if (v && VALID_THINKING_LEVELS.indexOf(v) >= 0) return v;
-  return THINKING_LEVELS[step] || 'MEDIUM';
+  return THINKING_LEVELS[step] || 'LOW';
 }
 
 var SYSTEM = '너는 대한민국 고등학교 내신 영어 어법·문법 전문가이자 학습 노트 설계자다. 반드시 설명 문장이나 마크다운 코드펜스 없이, 요청한 스키마에 맞는 유효한 JSON 객체 하나만 출력한다.';

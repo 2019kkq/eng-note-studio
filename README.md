@@ -162,7 +162,7 @@ vercel dev                # → http://localhost:3000
 
 **모델 자동 예비 전환**: 기본 순서 `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash`. (`GEMINI_MODEL`을 따로 넣으면 그 모델을 먼저 시도한 뒤 위 예비 모델을 중복 없이 이어서 시도해요.) HTTP 429·5xx, `high demand`·`overloaded`·`timeout`·`not found/unsupported` 메시지가 나오면 다음 모델로 자동 전환해요. 시도별 타임아웃은 `review1·review2` 25초 / `generate` 28초이고 전체 예산은 57초(Vercel `maxDuration: 60`초 안)라서, 한 모델이 멈춰도 Vercel 504 대신 예비 모델이 답하거나 JSON 오류로 깔끔하게 끝나요.
 
-**thinking(추론) 설정**: 정확도가 중요하므로 추론을 끄지 않고 `generationConfig.thinkingConfig.thinkingLevel`을 `MEDIUM`(정확도를 지키면서 기본 HIGH보다 빠른 단계)으로 보내요. 환경변수 `GEMINI_THINKING_LEVEL`(LOW/MEDIUM/HIGH/XHIGH)로 바꿀 수 있고, 모델이 thinking 설정을 400으로 거부하면 같은 모델을 설정만 빼고 한 번 더 시도해요.
+**thinking(추론) 설정**: 정확도가 중요하므로 추론을 끄지 않고(`minimal`·끄기 안 씀) `generationConfig.thinkingConfig.thinkingLevel`을 `LOW`(추론을 켠 채로 속도를 확보하는 단계)로 보내요. 기본값 HIGH는 작은 개념도 20초 넘게 걸렸고 `MEDIUM`은 814자 1차 검토에서 25초 시도 타임아웃을 넘겨서(LIVE 실측) `LOW`로 정했어요. 환경변수 `GEMINI_THINKING_LEVEL`(MEDIUM/HIGH/XHIGH)로 더 깊은 추론을 켤 수 있고, 모델이 thinking 설정을 400으로 거부하면 같은 모델을 설정만 빼고 한 번 더 시도해요.
 
 `api/note.js`는 이미지가 4장을 넘거나 3.6MB(base64)를 넘으면 조용히 빼고, 텍스트는 18,000자로 잘라서 Gemini에 보내요. 함수 최대 실행 시간은 `vercel.json`의 `maxDuration: 60`초예요.
 
