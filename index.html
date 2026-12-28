@@ -74,11 +74,13 @@
         </div>
         <div class="field field-grade">
           <span class="lbl" id="gradeLbl">학년 수준</span>
-          <div class="seg" id="gradeSeg" role="group" aria-labelledby="gradeLbl">
-            <button type="button" data-grade="고1">고1</button>
-            <button type="button" data-grade="고2">고2</button>
-            <button type="button" data-grade="고3">고3</button>
+          <div class="seg seg-grade" id="gradeSeg" role="group" aria-labelledby="gradeLbl">
+            <button type="button" data-grade="고1" aria-pressed="true">고1</button>
+            <button type="button" data-grade="고2" aria-pressed="false">고2</button>
+            <button type="button" data-grade="고3" aria-pressed="false">고3</button>
+            <button type="button" data-grade="고1~3 전체" aria-pressed="false">고1~3 전체</button>
           </div>
+          <p class="grade-desc" id="gradeDesc" aria-live="polite">고1 내신·공통영어 수준 — 기본 개념·핵심 공식·쉬운 예문 중심 (과한 심화·예외는 빼요)</p>
         </div>
       </div>
 

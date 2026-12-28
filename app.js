@@ -46,7 +46,7 @@
     try {
       var p = JSON.parse(lsGet(LS_PREFS) || '{}');
       if (p && (p.design === 'goodnote' || p.design === 'textbook' || p.design === 'cheat')) state.design = p.design;
-      if (p && (p.grade === '고1' || p.grade === '고2' || p.grade === '고3')) state.grade = p.grade;
+      if (p && p.grade) state.grade = normGrade(p.grade, state.grade);
     } catch (e) {}
     try {
       var lib = JSON.parse(lsGet(LS_LIB) || '[]');
@@ -117,7 +117,7 @@
     '[노트 JSON 스키마 — NoteDoc]',
     '{',
     '  "version": 1,',
-    '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "고1", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
+    '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "선택한 학년(고1|고2|고3|고1~3 전체)", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
     '  "corrections": [ { "label": "핵심 수정 한 줄", "sub": "짧은 보충(선택)" } ],  // 3~6개',
     '  "sections": [',
     '    { "badge": "PART 1", "title": "섹션 제목", "titleEn": "ENGLISH SUBTITLE(대문자, 선택)", "accent": "sky|mint|rose|lavender|amber",',
@@ -150,11 +150,28 @@
     if (d === 'textbook') return '② 깔끔 교과서 요약: 논리 순서대로 bullets와 table 위주, 핵심 규칙은 formula, 비교는 cards(cols 2), 예시는 example, 섹션 끝에 check 1개. 도식(transform/tree)은 꼭 필요한 곳에만.';
     return '③ 시험 직전 암기 치트시트: 핵심만 압축해 table(2~3열)과 짧은 bullets 위주. 문장은 20자 안팎으로 짧게. final.ox 정확히 10문항, final.checklist 4~6개, final.cheatRows 5~8줄을 꼭 채움.';
   }
-  function gradeSpec(g) {
-    if (g === '고2') return '고2 수준: 고1 개념을 전제로 내신·모의고사 빈출 어법까지. 문장은 조금 더 길게 써도 됨.';
-    if (g === '고3') return '고3 수준: 수능·모의고사 어법 함정 중심으로 예외와 변별 포인트를 촘촘하게. 설명은 압축해서.';
-    return '고1 수준: 고등학교 내신 기본 어법 범위 안에서. 어려운 용어는 풀어 쓰고, 예외는 ‘예외’ 배지로 따로 표시.';
+  var GRADE_KEYS = ['고1', '고2', '고3', '고1~3 전체'];
+  var GRADE_SPECS = {
+    '고1': '고1 내신·공통영어 수준. 기본 개념·핵심 공식·쉬운 예문 중심. 지나친 심화/대학 문법·과한 예외 배제.',
+    '고2': '고2 내신·전국연합 모의고사 수준. 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트 포함.',
+    '고3': '고3 수능·평가원 기출 수준. 고난도 함정·특수 구문(도치/생략/혼합/준동사 의미상 차이 등)·정교한 기출형 예문 포함.',
+    '고1~3 전체': '고등 전 과정 통합 버전. 고1 기초부터 고2 빈출 변형, 고3 수능급 심화·예외까지 빠짐없이 한 노트에 계층적으로 정리(기초 → 빈출 → 심화 표시 권장).'
+  };
+  var GRADE_DESC = {
+    '고1': '고1 내신·공통영어 수준 — 기본 개념·핵심 공식·쉬운 예문 중심 (과한 심화·예외는 빼요)',
+    '고2': '고2 내신·전국연합 모의고사 수준 — 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트',
+    '고3': '고3 수능·평가원 기출 수준 — 고난도 함정·특수 구문(도치·생략·혼합·준동사 차이)·기출형 예문',
+    '고1~3 전체': '고1~3 통합 버전 — 고1 기초 → 고2 빈출 변형 → 고3 수능급 심화·예외까지 한 노트에 계층 정리'
+  };
+  function normGrade(g, fallback) {
+    var s = String(g == null ? '' : g).trim();
+    if (GRADE_SPECS[s]) return s;
+    if (/전체/.test(s) || /고1\s*[~\-–]\s*3/.test(s)) return '고1~3 전체';
+    if (s === '고1' || s === '고2' || s === '고3') return s;
+    return fallback || '고1';
   }
+  function gradeSpec(g) { return GRADE_SPECS[normGrade(g)]; }
+  function gradeDesc(g) { return GRADE_DESC[normGrade(g)]; }
 
   function unitLabel() { return state.unit.trim() || '단원 미지정'; }
 
@@ -231,6 +248,7 @@
       '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
       '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
       '- meta.title은 과목명(예: 영어 어법), meta.subtitle는 노트 성격(예: 필기노트), meta.source에는 단원·출처를 적어라.',
+      '- meta.grade에는 선택한 학년 수준을 그대로 적어라(' + state.grade + ').',
       '',
       NOTE_SCHEMA,
       '',
@@ -255,7 +273,7 @@
       '1. 누락 항목 — 원문 개념 중 노트에 빠진 것',
       '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
       '3. 예외 누락 — 빠진 예외·조건',
-      '4. 학년 수준 적합성 — 학년 수준에 비해 너무 어렵거나 쉬운 설명',
+      '4. 학년 수준 적합성 — ' + state.grade + ' 기준(' + gradeSpec(state.grade) + ')에 비해 너무 어렵거나 쉬운 설명',
       '5. 표기 오류 — 오탈자·문장부호·어색한 표현',
       '- 간단한 표기·문장 문제는 네가 직접 고쳐 최종 note에 반영하고 autoFixes에 before → after와 이유를 적어라.',
       '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 네가 고친 항목은 "fixed": true와 fixNote.',
@@ -291,7 +309,7 @@
       '[순서]',
       'STEP A. 1차 개념 검토 → review1: 오류·모호한 표기·빠진 예외·오탈자를 찾아라. (issues 최대 8개, severity는 error/caution/suggestion, evidence·corrected 포함)',
       'STEP B. 노트 작성 → note: review1의 모든 수정을 반영한 확정 개념으로 NoteDoc을 만들어라. (섹션마다 check 1개 이상, final의 cheatRows·ox 10문항·checklist 포함, corrections 3~6개)',
-      'STEP C. 2차 전체 검토 → review2: 완성된 note를 5개 영역(누락 항목·앞뒤 용어 일관성·예외 누락·학년 수준 적합성·표기 오류)으로 검사하라. 간단한 표기·문장 문제는 note에서 직접 고치고 autoFixes에 적어라.',
+      'STEP C. 2차 전체 검토 → review2: 완성된 note를 5개 영역(누락 항목·앞뒤 용어 일관성·예외 누락·학년 수준 적합성(' + state.grade + ' 기준: ' + gradeSpec(state.grade) + ')·표기 오류)으로 검사하라. 간단한 표기·문장 문제는 note에서 직접 고치고 autoFixes에 적어라.',
       'STEP D. 최종 출력은 아래 JSON 하나만 (review2 안에는 note를 넣지 말고, 수정된 최종 note는 최상위 note에 담아라):',
       '{ "review1": { "summary": "...", "issues": [ ... ] }, "note": { ...최종 NoteDoc 전체... }, "review2": { "verdict": "pass|revise", "score": 0~100, "summary": "...", "checks": [ ...5개... ], "issues": [ ... ], "autoFixes": [ ... ] } }',
       '',
@@ -443,7 +461,7 @@
     var m0 = (o.meta && typeof o.meta === 'object') ? o.meta : {};
     var meta = {
       title: str(m0.title, '학습 노트'), subtitle: str(m0.subtitle, ''), unit: str(m0.unit, state.unit || ''),
-      subject: str(m0.subject, ''), grade: str(m0.grade, state.grade), source: str(m0.source, ''), tagline: str(m0.tagline, '')
+      subject: str(m0.subject, ''), grade: normGrade(m0.grade, state.grade), source: str(m0.source, ''), tagline: str(m0.tagline, '')
     };
     if (m0.chip) meta.chip = str(m0.chip, '');
     var corrections = (Array.isArray(o.corrections) ? o.corrections : []).filter(function (c) { return c && typeof c === 'object'; }).slice(0, 8)
@@ -526,7 +544,13 @@
   function updateCount() { $('#conceptCount').textContent = state.conceptText.length.toLocaleString() + '자'; }
 
   function syncGrade() {
-    $$('#gradeSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.grade === state.grade); });
+    $$('#gradeSeg button').forEach(function (b) {
+      var on = b.dataset.grade === state.grade;
+      b.classList.toggle('on', on);
+      b.setAttribute('aria-pressed', String(on));
+    });
+    var d = $('#gradeDesc');
+    if (d) d.textContent = gradeDesc(state.grade);
   }
 
   function resetFromConcept() {
@@ -1191,7 +1215,7 @@
     state.note = clone(it.note); state.review1 = it.review1 ? clone(it.review1) : null; state.review2 = it.review2 ? clone(it.review2) : null;
     state.decisions = it.decisions ? clone(it.decisions) : {};
     state.design = (it.design === 'textbook' || it.design === 'cheat') ? it.design : 'goodnote';
-    state.grade = it.grade || state.grade; state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
+    state.grade = normGrade(it.grade, state.grade); state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
     state.conceptText = it.conceptText || state.conceptText; state.sample = false; state.currentId = it.id; state.maxStep = 7; state.apiError = null; state.loading = null;
     closeLibrary(); savePrefs(); goStep(7);
     toast('🗂 보관함에서 노트를 열었어요');

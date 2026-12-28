@@ -40,7 +40,7 @@ var NOTE_SCHEMA = [
   '[노트 JSON 스키마 — NoteDoc]',
   '{',
   '  "version": 1,',
-  '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "고1", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
+  '  "meta": { "title": "과목 큰제목(예: 영어 어법)", "subtitle": "부제(예: 필기노트)", "unit": "단원명", "subject": "영어 어법", "grade": "선택한 학년(고1|고2|고3|고1~3 전체)", "source": "출처 한 줄(예: 학교·학년도·교재)", "tagline": "한 줄 소개" },',
   '  "corrections": [ { "label": "핵심 수정 한 줄", "sub": "짧은 보충(선택)" } ],  // 3~6개',
   '  "sections": [ { "badge": "PART 1", "title": "섹션 제목", "titleEn": "ENGLISH SUBTITLE(대문자, 선택)", "accent": "sky|mint|rose|lavender|amber", "blocks": [ Block, ... ] } ],',
   '  "final": {',
@@ -65,7 +65,18 @@ var NOTE_SCHEMA = [
   '10. callout — 팁·주의 한 상자: { "type":"callout", "tone":"amber", "label":"제목", "text":"내용" }'
 ].join('\n');
 
-var GRADES = { '고1': '고1 수준: 고등학교 내신 기본 어법 범위 안에서. 어려운 용어는 풀어 쓰고, 예외는 ‘예외’ 배지로 따로 표시.', '고2': '고2 수준: 고1 개념을 전제로 내신·모의고사 빈출 어법까지. 문장은 조금 더 길게 써도 됨.', '고3': '고3 수준: 수능·모의고사 어법 함정 중심으로 예외와 변별 포인트를 촘촘하게. 설명은 압축해서.' };
+var GRADES = {
+  '고1': '고1 내신·공통영어 수준. 기본 개념·핵심 공식·쉬운 예문 중심. 지나친 심화/대학 문법·과한 예외 배제.',
+  '고2': '고2 내신·전국연합 모의고사 수준. 기본 개념 + 빈출 변형·중요 예외·독해 연결 포인트 포함.',
+  '고3': '고3 수능·평가원 기출 수준. 고난도 함정·특수 구문(도치/생략/혼합/준동사 의미상 차이 등)·정교한 기출형 예문 포함.',
+  '고1~3 전체': '고등 전 과정 통합 버전. 고1 기초부터 고2 빈출 변형, 고3 수능급 심화·예외까지 빠짐없이 한 노트에 계층적으로 정리(기초 → 빈출 → 심화 표시 권장).'
+};
+function normGrade(g) {
+  var s = cleanStr(g, 20);
+  if (GRADES[s]) return s;
+  if (/전체/.test(s) || /고1\s*[~\-–]\s*3/.test(s)) return '고1~3 전체';
+  return '고1';
+}
 var DESIGNS = {
   goodnote: { name: '굿노트 모눈종이', spec: '① 굿노트 모눈종이(손글씨 노트): 파트마다 accent 색을 다르게 하고, 공식은 formula, 개념 묶음은 cards, 예문 변형은 transform, 판별은 tree, 문답은 check로 풍부하게 구성. 섹션마다 check(스스로 확인) 1개 이상. 문장은 짧게 끊어 씀.' },
   textbook: { name: '깔끔 교과서 요약', spec: '② 깔끔 교과서 요약: 논리 순서대로 bullets와 table 위주, 핵심 규칙은 formula, 비교는 cards(cols 2), 예시는 example, 섹션 끝에 check 1개. 도식(transform/tree)은 꼭 필요한 곳에만.' },
@@ -137,6 +148,8 @@ function promptGenerate(ctx) {
     '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
     '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
     '- meta.title은 과목명(예: 영어 어법), meta.subtitle는 노트 성격(예: 필기노트), meta.source에는 단원·출처를 적어라.',
+    '- meta.grade에는 선택한 학년 수준을 그대로 적어라(' + ctx.grade + ').',
+    '- final에는 cheatRows(5~8), ox(정확히 10문항, answer는 "O" 또는 "X"), checklist(4~6)를 반드시 채워라.',
     '',
     NOTE_SCHEMA,
     '',
@@ -161,7 +174,7 @@ function promptReview2(ctx) {
     '1. 누락 항목 — 원문 개념 중 노트에 빠진 것',
     '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
     '3. 예외 누락 — 빠진 예외·조건',
-    '4. 학년 수준 적합성 — 학년 수준에 비해 너무 어렵거나 쉬운 설명',
+    '4. 학년 수준 적합성 — ' + ctx.grade + ' 기준(' + GRADES[ctx.grade] + ')에 비해 너무 어렵거나 쉬운 설명',
     '5. 표기 오류 — 오탈자·문장부호·어색한 표현',
     '- 간단한 표기·문장 문제는 네가 직접 고쳐 최종 note에 반영하고 autoFixes에 before → after와 이유를 적어라.',
     '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 네가 고친 항목은 "fixed": true와 fixNote.',
@@ -198,7 +211,7 @@ function normImages(arr) {
 
 function buildPlan(step, body) {
   var unit = cleanStr(body.unit, 80) || '단원 미지정';
-  var grade = GRADES[body.grade] ? body.grade : '고1';
+  var grade = normGrade(body.grade);
   var design = DESIGNS[body.design] ? body.design : 'goodnote';
   var conceptText = String(body.conceptText == null ? '' : body.conceptText).slice(0, MAX_CONCEPT);
   var maxOut = MAX_TOKENS[step];
@@ -380,4 +393,4 @@ module.exports = async function handler(req, res) {
 };
 
 /* 테스트용 내보내기 (Vercel 런타임에는 영향 없음) */
-module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, DEFAULT_MODEL: DEFAULT_MODEL };
+module.exports._test = { buildPlan: buildPlan, validateStep: validateStep, extractJson: extractJson, promptReview1: promptReview1, promptGenerate: promptGenerate, promptReview2: promptReview2, GRADES: GRADES, normGrade: normGrade, DEFAULT_MODEL: DEFAULT_MODEL };
