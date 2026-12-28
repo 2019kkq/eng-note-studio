@@ -31,6 +31,7 @@
       <button type="button" class="mode-btn" id="modeCopy" data-mode="copy">📋 복붙 AI <small>0원</small></button>
     </div>
     <button type="button" class="btn ghost small lib-btn" id="libBtn" aria-label="내 노트 보관함 열기">🗂 <span class="lib-label">보관함</span> <span class="lib-count" id="libCount">0</span></button>
+    <button type="button" class="btn ghost small guide-btn" id="guideBtn" aria-label="사용법 보기">❓ <span class="guide-label">사용법</span></button>
   </div>
 </header>
 
@@ -364,6 +365,55 @@
     <div class="modal-head"><h3 id="libTitle">🗂 내 노트 보관함</h3><button type="button" class="icon-btn" id="libClose" aria-label="닫기">✕</button></div>
     <p class="hint">이 브라우저(localStorage)에만 저장돼요. 다른 기기와 자동으로 동기화되지는 않아요.</p>
     <div class="lib-list" id="libList"></div>
+  </div>
+</div>
+
+<!-- 사용법 모달 -->
+<div class="modal" id="guideModal" hidden>
+  <div class="modal-backdrop" data-close="1"></div>
+  <div class="modal-card usage-card" id="guideCard" role="dialog" aria-modal="true" aria-labelledby="guideTitle" tabindex="-1">
+    <div class="modal-head"><h3 id="guideTitle">❓ 사용법</h3><button type="button" class="icon-btn" id="guideClose" aria-label="닫기">✕</button></div>
+    <div class="usage-body">
+      <section class="usage-sec">
+        <h4>⚡ 자동 AI vs 📋 복붙 AI <span class="usage-free">둘 다 0원!</span></h4>
+        <div class="usage-modes">
+          <div class="usage-mode">
+            <div class="um-name">⚡ 자동 AI</div>
+            <p>교과서 글·사진 넣고 <b>버튼 한 번</b>이면 끝!<br><span class="um-sub">무료 Gemini + 바쁠 때 자동 예비 전환</span></p>
+          </div>
+          <div class="usage-mode">
+            <div class="um-name">📋 복붙 AI</div>
+            <p>명령문 복사 → 무료 <b>ChatGPT</b>(긴 노트 추천) / <b>Claude</b>(까다로운 문법 검토)에 붙여넣고 답변 다시 넣기!</p>
+          </div>
+        </div>
+      </section>
+      <section class="usage-sec">
+        <h4>🏆 0원 정확도 끝판왕 루틴</h4>
+        <p class="usage-p">평소엔 <b>자동 AI</b>로 빠르게 → 시험 직전 <b>핵심 단원만</b> <b>복붙 AI</b>로 <b>ChatGPT</b>·<b>Claude</b>에 한 번 더 교차 확인!</p>
+      </section>
+      <section class="usage-sec">
+        <h4>7단계 한눈에</h4>
+        <ol class="usage-steps">
+          <li><span class="um-n">1</span><span><b>개념/사진 넣기</b> <em>(고1~3 전체 통합 기준)</em></span></li>
+          <li><span class="um-n">2</span><span><b>디자인 7종 선택</b></span></li>
+          <li><span class="um-n">3</span><span><b>1차 검토</b></span></li>
+          <li><span class="um-n">4</span><span><b>수정 반영/유지</b></span></li>
+          <li><span class="um-n">5</span><span><b>노트 작성</b></span></li>
+          <li><span class="um-n">6</span><span><b>2차 검토</b></span></li>
+          <li><span class="um-n">7</span><span><b>완성</b> <em>(재생성 없이 7종 즉시 전환!)</em></span></li>
+        </ol>
+      </section>
+      <section class="usage-sec">
+        <h4>🖨️ A4 PDF·인쇄 꿀팁</h4>
+        <ul class="usage-tips">
+          <li>인쇄 창에서 <b>‘배경 그래픽’</b> 켜기 — 모눈·형광펜·색상 그대로 나와요!</li>
+          <li><b>‘시험 직전 치트시트’</b>는 2쪽 압축용, <b>‘딥그린 인포그래픽’</b>은 깔끔 정리용!</li>
+          <li>복사 전엔 <b>🔎 프롬프트 검사</b> 버튼으로 빠진 부분이 없는지 확인!</li>
+        </ul>
+      </section>
+      <p class="usage-footnote">데이터는 이 브라우저에만 저장되고, 자동 AI 모드에서만 Gemini 서버로 전송돼요.</p>
+    </div>
+    <div class="usage-actions"><button type="button" class="btn primary" id="guideDone">닫기</button></div>
   </div>
 </div>
 

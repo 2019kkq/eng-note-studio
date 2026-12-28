@@ -1490,8 +1490,10 @@
         '</div>';
     }).join('');
   }
-  function openLibrary() { confirmDelId = null; renderLibrary(); $('#libModal').hidden = false; }
+  function openLibrary() { closeGuide(); confirmDelId = null; renderLibrary(); $('#libModal').hidden = false; }
   function closeLibrary() { $('#libModal').hidden = true; confirmDelId = null; }
+  function openGuide() { closeLibrary(); $('#guideModal').hidden = false; var c = $('#guideCard'); if (c && c.focus) { try { c.focus({ preventScroll: true }); } catch (e) { c.focus(); } } }
+  function closeGuide() { $('#guideModal').hidden = true; }
 
   function openLibraryItem(id) {
     var it = null;
@@ -1616,7 +1618,12 @@
     $('#libBtn').addEventListener('click', openLibrary);
     $('#libClose').addEventListener('click', closeLibrary);
     $('#libModal').addEventListener('click', function (e) { if (e.target.dataset.close) closeLibrary(); });
+    $('#guideBtn').addEventListener('click', openGuide);
+    $('#guideClose').addEventListener('click', closeGuide);
+    $('#guideDone').addEventListener('click', closeGuide);
+    $('#guideModal').addEventListener('click', function (e) { if (e.target.dataset.close) closeGuide(); });
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && !$('#guideModal').hidden) { closeGuide(); return; }
       if (e.key === 'Escape' && !$('#libModal').hidden) { closeLibrary(); return; }
       if (e.altKey && (e.code === 'KeyI' || e.key === 'i' || e.key === 'I')) {
         if (state.mode !== 'copy' || state.sample) return;

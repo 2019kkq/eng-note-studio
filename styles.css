@@ -361,6 +361,29 @@ h1,h2,h3,h4,p{margin:0}
 .lib-item .li-title{font:800 14px var(--ui);color:var(--ink)}
 .lib-item .li-meta{font-size:11.5px;color:var(--faint);margin-top:2px;line-height:1.5}
 .lib-item .li-actions{display:flex;gap:6px;flex-wrap:wrap;margin-top:9px}
+/* ---------- 사용법 모달 ---------- */
+.guide-btn{flex:none}
+.usage-card{width:min(620px,100%);max-height:min(86vh,780px);padding:20px 22px 16px;outline:none;-webkit-overflow-scrolling:touch}
+.usage-body{display:flex;flex-direction:column;gap:10px;margin-top:10px}
+.usage-sec{border:1px solid var(--line);border-radius:14px;padding:11px 14px 12px;background:#fbfcfe}
+.usage-sec h4{display:flex;align-items:center;gap:6px;flex-wrap:wrap;font-size:14px;font-weight:800;color:var(--ink);letter-spacing:-.2px;margin:0 0 7px}
+.usage-free{font:800 10.5px var(--ui);color:#0f7a52;background:var(--ok-soft);border-radius:999px;padding:2px 8px;white-space:nowrap}
+.usage-modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.usage-mode{border:1px solid var(--line);border-radius:12px;padding:8px 11px 9px;background:#fff}
+.usage-mode .um-name{font:800 12.5px var(--ui);color:var(--brand-d);margin-bottom:2px}
+.usage-mode p{font-size:12.5px;line-height:1.6;color:var(--ink2)}
+.usage-mode p b,.usage-p b,.usage-sec li b{font-weight:800;color:var(--ink)}
+.usage-mode .um-sub{display:inline-block;margin-top:2px;font-size:11px;color:var(--faint)}
+.usage-p{font-size:12.5px;line-height:1.65;color:var(--ink2)}
+.usage-steps{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:1fr 1fr;gap:6px 10px}
+.usage-steps li{display:flex;align-items:center;gap:7px;font-size:12.5px;color:var(--ink2);line-height:1.45;min-width:0}
+.um-n{flex:none;width:21px;height:21px;border-radius:50%;background:var(--brand-soft);color:var(--brand-d);display:inline-flex;align-items:center;justify-content:center;font:800 11px var(--ui)}
+.usage-steps em{font-style:normal;color:var(--faint);font-size:11.5px}
+.usage-tips{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
+.usage-tips li{position:relative;padding-left:14px;font-size:12.5px;line-height:1.55;color:var(--ink2)}
+.usage-tips li::before{content:'•';position:absolute;left:2px;top:0;color:var(--brand);font-weight:800}
+.usage-footnote{margin:2px 0 0;font-size:11.5px;color:var(--faint);line-height:1.6;text-align:center}
+.usage-actions{display:flex;justify-content:flex-end;margin-top:12px}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);z-index:90;max-width:min(480px,calc(100vw - 32px));background:#1b2333;color:#fff;font:600 12.5px var(--ui);line-height:1.5;padding:11px 16px;border-radius:12px;box-shadow:0 14px 30px -10px rgba(15,23,42,.55);opacity:0;pointer-events:none;transition:.22s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
@@ -395,6 +418,13 @@ h1,h2,h3,h4,p{margin:0}
   .mode-switch{order:3;width:100%;margin-left:0}
   .mode-btn{flex:1;justify-content:center;padding:9px 8px}
   .lib-label{display:none}
+  .guide-label{display:none}
+  .modal{padding:12px}
+  .usage-card{padding:15px 14px 13px;border-radius:16px;max-height:88vh}
+  .usage-modes{grid-template-columns:1fr}
+  .usage-steps{grid-template-columns:1fr}
+  .usage-sec{padding:10px 12px 11px}
+  .usage-actions .btn{flex:1 1 auto}
   .mode-note{padding:0 14px;margin-top:8px}
   .stepper-wrap{padding:0 12px}
   .stepper{padding:10px 4px 8px}
