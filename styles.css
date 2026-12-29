@@ -36,11 +36,8 @@ h1,h2,h3,h4,p{margin:0}
 .brand-txt{display:flex;flex-direction:column;min-width:0}
 .brand-name{font-family:var(--hand);font-size:21px;line-height:1.1;color:var(--ink);white-space:nowrap}
 .brand-sub{font-size:10.5px;color:var(--faint);letter-spacing:.1px;white-space:nowrap}
-.mode-switch{display:inline-flex;background:#eceff6;padding:3px;border-radius:13px;gap:2px;margin-left:auto;flex:none}
-.mode-btn{border:0;background:transparent;padding:8px 13px;border-radius:10px;font:700 12.5px var(--ui);color:var(--sub);cursor:pointer;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:.15s}
-.mode-btn small{font-size:10px;font-weight:600;opacity:.7}
-.mode-btn:hover{color:var(--ink2)}
-.mode-btn.on{background:#fff;color:var(--brand-d);box-shadow:0 1px 4px rgba(20,30,70,.16)}
+.mode-badge{display:inline-flex;align-items:center;gap:6px;margin-left:auto;flex:none;background:linear-gradient(100deg,#e7eefc,#e9f9f1);border:1.5px solid #b8c9f5;border-radius:13px;padding:8px 13px;font:800 12.5px var(--ui);color:var(--brand-d);white-space:nowrap;box-shadow:0 1px 4px rgba(20,30,70,.08)}
+.mode-badge small{font-size:10px;font-weight:800;color:#0f7a52;background:#d8f5e8;border-radius:999px;padding:1px 7px}
 .lib-btn{flex:none}
 .lib-count{display:inline-flex;align-items:center;justify-content:center;min-width:19px;height:19px;padding:0 5px;border-radius:999px;background:var(--brand-soft);color:var(--brand-d);font:800 11px var(--ui)}
 
@@ -123,21 +120,10 @@ h1,h2,h3,h4,p{margin:0}
 .chip b{font-weight:800;color:var(--ink)}
 .chip.chip-sample{background:#fff3cf;color:#7a5200}
 
-/* ---------- STEP1 사진 ---------- */
-.only-auto{font:700 10px var(--ui);color:var(--brand-d);background:var(--brand-soft);border-radius:999px;padding:1px 7px;margin-left:4px;vertical-align:1px}
-.photo-zone{margin-top:14px;border:1.5px dashed #c5d0e3;border-radius:16px;padding:12px 14px 14px;background:#fafbfe}
-.photo-drop{display:flex;flex-direction:column;align-items:center;gap:3px;padding:14px 10px;margin-top:8px;border-radius:12px;background:#fff;border:1px solid var(--line);cursor:pointer;text-align:center;transition:.15s}
-.photo-drop:hover{border-color:#b9c8f5;background:#f8faff}
-.photo-drop strong{font-size:13.5px;color:var(--ink2)}
-.photo-drop span{font-size:12px;color:var(--faint);line-height:1.5}
-.pd-icon{font-size:22px;line-height:1}
-.photo-list{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
-.photo-list:empty{display:none}
-.photo-item{position:relative;width:86px;height:86px;border-radius:10px;overflow:hidden;border:1px solid var(--line2);background:#fff}
-.photo-item img{width:100%;height:100%;object-fit:cover;display:block}
-.photo-item button{position:absolute;top:4px;right:4px;width:20px;height:20px;border-radius:50%;border:0;background:rgba(18,24,40,.74);color:#fff;font-size:11px;line-height:1;cursor:pointer}
-.photo-item .pi-name{position:absolute;left:0;right:0;bottom:0;background:rgba(18,24,40,.6);color:#fff;font:600 9px var(--ui);padding:2px 4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.photo-note-copy{margin-top:10px;background:#f6f8fc;border:1px solid var(--line);border-radius:12px;padding:9px 12px}
+/* ---------- STEP1 사진 팁 (복붙 AI에서는 사진을 AI 앱에서 먼저 텍스트로) ---------- */
+.photo-tip{margin-top:12px;display:flex;align-items:flex-start;gap:8px;background:#f6f8fc;border:1px dashed #c5d0e3;border-radius:12px;padding:9px 12px;font-size:12px;color:var(--ink2);line-height:1.55}
+.photo-tip b{color:var(--ink);font-weight:800}
+.photo-tip .pt-icon{font-size:15px;line-height:1.4;flex:none}
 
 .sample-cta{margin-top:18px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;background:linear-gradient(100deg,#fff8db,#fff1f3);border:1.5px dashed #f0c36d;border-radius:16px;padding:14px 16px}
 .sc-txt strong{display:block;font-size:14.5px;color:var(--ink)}
@@ -197,7 +183,7 @@ h1,h2,h3,h4,p{margin:0}
 .json-error pre{margin:6px 0 0;padding:7px 9px;background:#fff;border:1px solid #f5c2c2;border-radius:8px;font:500 11.5px/1.55 ui-monospace,Menlo,Consolas,monospace;color:#7d1d1a;white-space:pre-wrap;word-break:break-all}
 .ok-banner{margin-top:12px;background:var(--ok-soft);border:1px solid #b7e4cd;color:#116649;border-radius:12px;padding:10px 12px;font-size:12.5px;font-weight:600;line-height:1.55}
 
-/* ---------- 복사 전 확인 카드 · 프롬프트 검사 (모드 B) ---------- */
+/* ---------- 복사 전 확인 카드 · 프롬프트 검사 (복붙 AI) ---------- */
 .precopy{margin-top:10px;border:1.5px solid var(--line2);border-radius:14px;background:#fff;padding:10px 12px 9px;min-width:0}
 .precopy.ready{border-color:#bfe3d0;background:linear-gradient(180deg,#f7fdf9,#fff)}
 .precopy.warn{border-color:#f1cb86;background:linear-gradient(180deg,#fffaf0,#fff)}
@@ -494,6 +480,47 @@ h1,h2,h3,h4,p{margin:0}
   #printPortal .sheet *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
 
+/* ---------- 입력 글 분석 → AI 조합 카드 (STEP 1) ---------- */
+.ai-combo{margin-top:12px;border:1.5px solid #b8c9f5;border-radius:16px;background:linear-gradient(180deg,#f3f7ff,#fff);padding:11px 14px 10px}
+.ac-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.ac-title{font:800 13px var(--ui);color:var(--brand-d);letter-spacing:-.2px}
+.ac-meta{margin-left:auto;font:600 11px var(--ui);color:var(--faint);line-height:1.5;overflow-wrap:anywhere}
+.ac-badges{display:flex;gap:6px;flex-wrap:wrap;margin-top:7px}
+.ac-badge{display:inline-flex;align-items:center;gap:4px;font:700 12px var(--ui);padding:5px 11px;border-radius:999px;border:1.5px solid transparent;white-space:nowrap}
+.ac-badge b{font-weight:800}
+.ac-badge.claude{background:#fff4e8;border-color:#f5c692;color:#8a4b12}
+.ac-badge.chatgpt{background:#e6f7f1;border-color:#8fd0b8;color:#0b6b4f}
+.ac-badge.long{background:var(--brand-soft);border-color:#c7d5ff;color:var(--brand-d)}
+.ac-reason{margin-top:7px;font-size:12px;color:var(--ink2);line-height:1.55;overflow-wrap:anywhere}
+.ac-reason b{font:800 11px var(--ui);color:var(--brand-d);background:var(--brand-soft);border-radius:5px;padding:1px 6px;margin-right:4px}
+
+/* ---------- 단계별 추천 AI 배지 · 원클릭 복사 + AI 열기 ---------- */
+.ai-reco{display:flex;align-items:flex-start;gap:7px;margin-top:9px;padding:7px 10px;border:1px solid #c7d5ff;border-radius:10px;background:#f4f7ff}
+.ai-reco-tag{flex:none;font:800 10.5px var(--ui);color:#fff;background:var(--brand);border-radius:999px;padding:2px 8px;white-space:nowrap;line-height:1.5}
+.ai-reco-txt{flex:1 1 auto;min-width:0;font-size:12px;color:var(--ink2);line-height:1.55;overflow-wrap:anywhere}
+.ai-reco-txt b{font-weight:800;color:var(--brand-d)}
+.ai-reco-tip{display:inline;color:#7a4b00;background:#fff7e0;border-radius:5px;padding:0 4px;font-size:11.5px}
+.ai-actions{margin-top:8px}
+.btn.ai-open{font-weight:800}
+.btn.ai-open.chatgpt{background:#0f8a66;color:#fff;border-color:#0f8a66;box-shadow:0 8px 18px -12px rgba(15,138,102,.8)}
+.btn.ai-open.chatgpt:hover{background:#0b7255}
+.btn.ai-open.claude{background:#c26a1f;color:#fff;border-color:#c26a1f;box-shadow:0 8px 18px -12px rgba(194,106,31,.8)}
+.btn.ai-open.claude:hover{background:#a85816}
+.btn.ai-open:not(.reco){background:#fff;color:var(--ink2);border-color:var(--line2);box-shadow:none}
+.btn.ai-open.chatgpt:not(.reco):hover{background:#f2fbf7;border-color:#8fd0b8}
+.btn.ai-open.claude:not(.reco):hover{background:#fff8f0;border-color:#f5c692}
+.btn.ai-open.reco{box-shadow:0 0 0 3px rgba(59,91,219,.16),0 8px 18px -10px rgba(30,40,90,.35)}
+.reco-pill{display:inline-flex;align-items:center;font:800 10px var(--ui);background:#fff;color:var(--brand-d);border-radius:999px;padding:1px 7px;margin-left:2px;white-space:nowrap}
+.btn.ai-open:not(.reco) .reco-pill{background:var(--brand);color:#fff}
+.ctab small{font-size:10px;font-weight:700;opacity:.85;margin-left:2px}
+
+/* ---------- 클립보드에서 바로 붙여넣기 · 이어 쓰기 ---------- */
+.paste-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px}
+.paste-head .lbl{margin-bottom:0}
+.paste-clip{flex:none}
+.je-continue{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;padding-top:8px;border-top:1px dashed #f0b8b8}
+.je-continue .hint{font-size:11.5px;color:#8a4b00}
+
 /* ---------- 반응형 ---------- */
 @media (max-width:1100px){
   .design-grid{grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
@@ -511,8 +538,7 @@ h1,h2,h3,h4,p{margin:0}
   .brand img{width:34px;height:34px;border-radius:10px}
   .brand-name{font-size:17px}
   .brand-sub{display:none}
-  .mode-switch{order:3;width:100%;margin-left:0}
-  .mode-btn{flex:1;justify-content:center;padding:9px 8px}
+  .mode-badge{padding:6px 10px;font-size:11.5px;gap:4px}
   .lib-label{display:none}
   .guide-label{display:none}
   .modal{padding:12px}
@@ -565,12 +591,20 @@ h1,h2,h3,h4,p{margin:0}
   .pc-grid{grid-template-columns:1fr;gap:3px}
   .pc-item{padding:3px 5px}
   .pc-k{width:78px;font-size:10.5px}
-  .precopy .prompt-actions .btn{width:auto;flex:1 1 120px;min-width:0;padding-left:8px;padding-right:8px}
+  .precopy .prompt-actions .btn{width:auto;flex:1 1 120px;min-width:0;padding-left:8px;padding-right:8px;white-space:normal}
+  .precopy .ai-actions{flex-direction:column;align-items:stretch}
+  .precopy .ai-actions .btn{flex:1 1 100%;width:100%;white-space:normal}
+  .ai-reco{flex-wrap:wrap}
   .pc-actions .hint{flex:1 1 100%;margin-left:0}
   .pc-report{padding:7px 8px}
   .pc-report-counts{margin-left:0;flex:1 1 100%}
   .pc-check-detail{flex:1 1 100%}
   .pc-confirm-actions .btn{flex:1 1 auto}
+  .ai-combo{padding:10px 11px 9px}
+  .ac-meta{margin-left:0;flex:1 1 100%}
+  .ai-actions .btn{flex:1 1 100%;width:100%}
+  .paste-head .paste-clip{width:100%}
+  .je-continue .btn{width:100%}
   .trap-card{padding:10px 11px 9px}
   .trap-title{font-size:12.5px}
   .trap-item{padding:7px 8px}

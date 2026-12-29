@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>영어 AI 노트 스튜디오 — 7단계 검수형 노트 제작</title>
-<meta name="description" content="영어 개념을 넣으면 AI가 1차 개념 검토 → 지적 확인·반영 → 노트 작성 → 2차 전체 검토 → A4 완성(7가지 디자인: 굿노트·교과서·치트시트·딥그린 인포그래픽·세이지 어법·CORE POINT·플로우차트)까지 7단계로 만들어 주는 검수형 노트 스튜디오.">
+<meta name="description" content="영어 개념을 넣으면 무료 ChatGPT · Claude로 0원 제작 — 1차 개념 검토 → 지적 확인·반영 → 노트 작성 → 2차 전체 검토 → A4 완성(7가지 디자인: 굿노트·교과서·치트시트·딥그린 인포그래픽·세이지 어법·CORE POINT·플로우차트)까지 7단계로 만들어 주는 복붙 AI 전용 검수형 노트 스튜디오. 입력 글을 분석해 어울리는 AI 조합을 실시간으로 알려 줘요.">
 <meta name="theme-color" content="#f5f7fb">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
@@ -26,16 +26,13 @@
         <span class="brand-sub">7단계 검수형 · 영어 개념 → A4 노트</span>
       </div>
     </div>
-    <div class="mode-switch" id="modeSwitch" role="group" aria-label="실행 모드 전환">
-      <button type="button" class="mode-btn" id="modeAuto" data-mode="auto">⚡ 자동 AI <small>Gemini</small></button>
-      <button type="button" class="mode-btn" id="modeCopy" data-mode="copy">📋 복붙 AI <small>0원</small></button>
-    </div>
+    <div class="mode-badge" id="modeBadge" title="무료 ChatGPT · Claude로 0원 제작 — API 키·요금 없음">📋 복붙 AI 전용 <small>0원</small></div>
     <button type="button" class="btn ghost small lib-btn" id="libBtn" aria-label="내 노트 보관함 열기">🗂 <span class="lib-label">보관함</span> <span class="lib-count" id="libCount">0</span></button>
     <button type="button" class="btn ghost small guide-btn" id="guideBtn" aria-label="사용법 보기">❓ <span class="guide-label">사용법</span></button>
   </div>
 </header>
 
-<div class="mode-note" id="modeNote"></div>
+<div class="mode-note" id="modeNote" data-mode="copy"><div class="mn-in"><span class="mn-dot"></span><span><b>📋 복붙 AI 전용 (0원)</b> — 무료 <b>ChatGPT · Claude</b>로 0원 제작 · API 오류/한도 걱정 없음. 단계마다 <b>[복사 + AI 열기]</b> 한 번 → 붙여넣기(Ctrl+V)만 하면 돼요.</span></div></div>
 
 <div class="stepper-wrap">
   <ol class="stepper" id="stepper" aria-label="7단계 진행 상황">
@@ -65,7 +62,7 @@
       <div class="card-head">
         <span class="kicker">STEP 1 · 개념 넣기</span>
         <h2 id="h-step1">영어 개념 입력</h2>
-        <p>교과서나 필기한 개념을 붙여넣거나 <b>.txt</b> 파일로 올려 주세요. 자동 AI 모드에서는 교과서·필기 <b>사진</b>도 바로 읽을 수 있어요.</p>
+        <p>교과서나 필기한 개념을 붙여넣거나 <b>.txt</b> 파일로 올려 주세요. 사진은 아래 팁처럼 <b>ChatGPT · Claude</b>에 먼저 올려 텍스트로 바꿔요.</p>
       </div>
 
       <div class="form-grid">
@@ -99,25 +96,19 @@
         </div>
       </div>
 
+      <!-- 입력 글 실시간 분석 → 이 글에 어울리는 AI 조합 (순수 JS · 0원) -->
+      <div class="ai-combo" id="aiCombo" hidden></div>
+
       <!-- 긴 개념 자동 분할 안내 -->
       <div class="long-note" id="longNote" hidden></div>
 
-      <div class="photo-zone" id="photoZone">
-        <div class="lbl-row"><span class="lbl">교과서 · 필기 사진 <span class="only-auto">자동 AI 모드</span></span><span class="hint">최대 4장 · 보내기 전에 자동으로 용량을 줄여요</span></div>
-        <label class="photo-drop" for="photoInput">
-          <span class="pd-icon">📷</span>
-          <strong>사진 찍거나 앨범에서 고르기</strong>
-          <span>손글씨·문제집·교과서 페이지를 올리면 Gemini가 읽어서 개념으로 정리해요</span>
-          <input type="file" id="photoInput" accept="image/*" multiple hidden>
-        </label>
-        <div class="photo-list" id="photoList"></div>
-      </div>
-      <p class="hint photo-note-copy" id="photoNoteCopy">📷 사진 인식은 <b>자동 AI 모드</b>에서만 돼요. 복붙 AI 모드에서는 원하는 AI에 사진을 먼저 보여 주고, 그 개념을 여기 텍스트로 붙여넣어 주세요.</p>
+      <!-- 사진은 복붙 AI에서 직접 텍스트로 옮기는 1줄 팁 -->
+      <div class="photo-tip" id="photoTip"><span class="pt-icon">📷</span><span><b>교과서·필기 사진</b>은 <b>ChatGPT/Claude에 먼저 올려</b> 텍스트로 바꾼 뒤 여기 붙여넣어 주세요. (사진 인식은 각 AI 앱에서 무료로 돼요)</span></div>
 
       <div class="sample-cta">
         <div class="sc-txt">
           <strong>✨ 샘플로 7단계 바로 체험하기</strong>
-          <span>오늘 만든 영어 어법 Part 1~4 + 실제 교정 6건(오류 3 · 주의 2 · 보완 1)이 그대로 들어 있어요. API 키 없이도 OK!</span>
+          <span>오늘 만든 영어 어법 Part 1~4 + 실제 교정 6건(오류 3 · 주의 2 · 보완 1)이 그대로 들어 있어요. 입력 없이도 OK!</span>
         </div>
         <button type="button" class="btn accent" id="sampleBtn">샘플 불러오기</button>
       </div>
@@ -206,36 +197,34 @@
       </div>
       <div class="chips" id="s3Summary"></div>
 
-      <div class="run-panel" id="s3Auto">
-        <div class="run-lead">
-          <div><strong>⚡ Gemini에게 1차 개념 검토를 맡겨요</strong><span class="hint">Vercel에 올린 사이트에서 실제 AI가 실행돼요. API 키는 서버에만 있고 브라우저에는 나오지 않아요.</span></div>
-          <button type="button" class="btn primary" id="s3RunBtn">1차 검토 시작</button>
-        </div>
-        <div id="s3Status"></div>
-      </div>
-
       <div class="copy-panel" id="s3Copy">
         <div class="part-bar" id="s3PartBar" hidden></div>
         <div class="copy-tabs" role="tablist" aria-label="복붙 AI 진행 방식">
-          <button type="button" class="ctab on" id="copyTabOne" data-tab="one">🚀 한 번에 생성 (추천)</button>
-          <button type="button" class="ctab" id="copyTabStep" data-tab="step">🪜 단계별로 하기</button>
+          <button type="button" class="ctab on" id="copyTabOne" data-tab="one">🚀 한 번에 생성 <small>무료 1회</small></button>
+          <button type="button" class="ctab" id="copyTabStep" data-tab="step">🪜 단계별로 하기 <small>꼼꼼 · 무료 3회</small></button>
         </div>
         <div id="s3OnePanel">
-          <p class="copy-guide">아래 프롬프트를 복사해 <b>ChatGPT · Gemini · Claude</b> 등 원하는 최상급 AI에 붙여넣으세요. <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 해서 JSON 하나로 돌려줘요.</p>
+          <p class="copy-guide">아래 프롬프트를 <b>[복사 + ChatGPT 열기]</b>로 복사해 붙여넣고(Ctrl+V), <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 받아 JSON 하나로 돌려받아요. 버튼 위 <b>🎯 분석</b> 배지가 이 글에 맞는 AI를 알려 줘요.</p>
           <div id="s3OneWarn"></div>
           <div class="precopy" id="pcOneShot"></div>
           <div class="field mt14">
-            <label class="lbl" for="pasteOneShot">AI가 답한 JSON 붙여넣기</label>
+            <div class="paste-head">
+              <label class="lbl" for="pasteOneShot">AI가 답한 JSON 붙여넣기</label>
+              <button type="button" class="btn soft small paste-clip" data-clip-paste="1" data-target="pasteOneShot" data-apply="applyOneShot">📋 클립보드에서 바로 붙여넣기</button>
+            </div>
             <textarea class="textarea paste" id="pasteOneShot" spellcheck="false" placeholder="AI가 알려 준 답을 그대로 복사해서 붙여넣으세요. ```json 코드펜스는 자동으로 제거돼요."></textarea>
             <div class="row mt8"><button type="button" class="btn soft" id="applyOneShot">JSON 적용하기</button><span class="hint">답이 나뉘어 왔다면 <b>{ "review1": …, "note": …, "review2": … }</b> 하나로 받아 주세요.</span></div>
             <div class="json-error" id="errOneShot" hidden></div>
           </div>
         </div>
         <div id="s3StepPanel" hidden>
-          <p class="copy-guide">단계별로 진행해요. 지금은 <b>1번 — 1차 개념 검토</b> 프롬프트예요.</p>
+          <p class="copy-guide">단계별로 진행해요. 지금은 <b>1번 — 1차 개념 검토</b> 프롬프트예요. 검토는 <b>Claude</b>가 날카롭고, 노트 작성(5단계)은 <b>ChatGPT</b>가 안정적이에요.</p>
           <div class="precopy" id="pcR1"></div>
           <div class="field mt14">
-            <label class="lbl" for="pasteR1">AI가 답한 1차 검토 JSON 붙여넣기</label>
+            <div class="paste-head">
+              <label class="lbl" for="pasteR1">AI가 답한 1차 검토 JSON 붙여넣기</label>
+              <button type="button" class="btn soft small paste-clip" data-clip-paste="1" data-target="pasteR1" data-apply="applyR1">📋 클립보드에서 바로 붙여넣기</button>
+            </div>
             <textarea class="textarea paste" id="pasteR1" spellcheck="false" placeholder='예) { "summary": "…", "issues": [ { "severity": "error", "title": "…", … } ] }'></textarea>
             <div class="row mt8"><button type="button" class="btn soft" id="applyR1">JSON 적용하기</button></div>
             <div class="json-error" id="errR1" hidden></div>
@@ -278,20 +267,15 @@
       </div>
       <div class="chips" id="s5Summary"></div>
 
-      <div class="run-panel" id="s5Auto">
-        <div class="run-lead">
-          <div><strong>⚡ Gemini에게 노트 작성을 맡겨요</strong><span class="hint">섹션 · 공식 · 비교 카드 · 스스로 확인 문답까지 노트 구조를 통째로 만들어요.</span></div>
-          <button type="button" class="btn primary" id="s5RunBtn">노트 작성 시작</button>
-        </div>
-        <div id="s5Status"></div>
-      </div>
-
       <div class="copy-panel" id="s5Copy">
         <div class="part-bar" id="s5PartBar" hidden></div>
-        <p class="copy-guide">2번 — <b>노트 작성</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 노트 JSON을 붙여넣으세요. <span class="hint" id="s5OneNote"></span></p>
+        <p class="copy-guide">2번 — <b>노트 작성</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 노트 JSON을 붙여넣으세요. 긴 JSON은 <b>ChatGPT</b>가 안 끊기고 안정적이에요. <span class="hint" id="s5OneNote"></span></p>
         <div class="precopy" id="pcGen"></div>
         <div class="field mt14">
-          <label class="lbl" for="pasteNote">AI가 답한 노트 JSON 붙여넣기</label>
+          <div class="paste-head">
+            <label class="lbl" for="pasteNote">AI가 답한 노트 JSON 붙여넣기</label>
+            <button type="button" class="btn soft small paste-clip" data-clip-paste="1" data-target="pasteNote" data-apply="applyNote">📋 클립보드에서 바로 붙여넣기</button>
+          </div>
           <textarea class="textarea paste" id="pasteNote" spellcheck="false" placeholder='예) { "meta": { … }, "sections": [ … ], "final": { … } }'></textarea>
           <div class="row mt8"><button type="button" class="btn soft" id="applyNote">JSON 적용하기</button><label class="whole-chk" id="wholeNoteWrap" hidden><input type="checkbox" id="pasteWholeNote"> 이 JSON은 전체 노트예요 (파트 병합 없이 바로 적용)</label></div>
           <div class="json-error" id="errNote" hidden></div>
@@ -313,19 +297,14 @@
         <p>누락 항목 · 앞뒤 용어 일관성 · 예외 누락 · 학년 수준 적합성 · 표기 오류를 검사하고, 간단한 문제는 자동으로 고쳐요.</p>
       </div>
 
-      <div class="run-panel" id="s6Auto">
-        <div class="run-lead">
-          <div><strong>⚡ Gemini에게 2차 전체 검토를 맡겨요</strong><span class="hint">노트 JSON 전체를 다시 읽고, 고칠 곳은 자동 수정 내역과 함께 알려 줘요.</span></div>
-          <button type="button" class="btn primary" id="s6RunBtn">전체 검토 시작</button>
-        </div>
-        <div id="s6Status"></div>
-      </div>
-
       <div class="copy-panel" id="s6Copy">
-        <p class="copy-guide">3번 — <b>2차 전체 검토</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 검토 JSON을 붙여넣으세요.</p>
+        <p class="copy-guide">3번 — <b>2차 전체 검토</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 검토 JSON을 붙여넣으세요. 패치(before→after) 전용 검토는 <b>Claude</b>가 날카로워요.</p>
         <div class="precopy" id="pcR2"></div>
         <div class="field mt14">
-          <label class="lbl" for="pasteR2">AI가 답한 2차 검토 JSON 붙여넣기</label>
+          <div class="paste-head">
+            <label class="lbl" for="pasteR2">AI가 답한 2차 검토 JSON 붙여넣기</label>
+            <button type="button" class="btn soft small paste-clip" data-clip-paste="1" data-target="pasteR2" data-apply="applyR2">📋 클립보드에서 바로 붙여넣기</button>
+          </div>
           <textarea class="textarea paste" id="pasteR2" spellcheck="false" placeholder='예) { "verdict": "pass", "checks": [ … ], "autoFixes": [ … ] }'></textarea>
           <div class="row mt8"><button type="button" class="btn soft" id="applyR2">JSON 적용하기</button></div>
           <div class="json-error" id="errR2" hidden></div>
@@ -376,7 +355,7 @@
 </main>
 
 <footer class="foot">
-  <span>영어 AI 노트 스튜디오 · 내 데이터는 이 브라우저에만 저장돼요 (서버 전송 없음 · 자동 AI 모드에서만 Gemini로 전송)</span>
+  <span>영어 AI 노트 스튜디오 · 복붙 AI 전용(0원) — 내 데이터는 이 브라우저에만 저장돼요 (서버 전송·API 호출 없음)</span>
 </footer>
 
 <!-- 보관함 모달 -->
@@ -401,51 +380,36 @@
     <div class="modal-head"><h3 id="guideTitle">❓ 사용법</h3><button type="button" class="icon-btn" id="guideClose" aria-label="닫기">✕</button></div>
     <div class="usage-body">
       <section class="usage-sec">
-        <h4>⚡ 자동 AI vs 📋 복붙 AI <span class="usage-free">둘 다 0원!</span></h4>
-        <div class="usage-modes">
-          <div class="usage-mode">
-            <div class="um-name">⚡ 자동 AI</div>
-            <p>교과서 글·사진 넣고 <b>버튼 한 번</b>이면 끝!<br><span class="um-sub">무료 Gemini + 바쁠 때 자동 예비 전환</span></p>
-          </div>
-          <div class="usage-mode">
-            <div class="um-name">📋 복붙 AI</div>
-            <p>명령문 복사 → 무료 <b>ChatGPT</b>(긴 노트 추천) / <b>Claude</b>(까다로운 문법 검토)에 붙여넣고 답변 다시 넣기!</p>
-          </div>
-        </div>
-      </section>
-      <section class="usage-sec">
-        <h4>🏆 0원 정확도 끝판왕 루틴</h4>
-        <p class="usage-p">평소엔 <b>자동 AI</b>로 빠르게 → 시험 직전 <b>핵심 단원만</b> <b>복붙 AI</b>로 <b>ChatGPT</b>·<b>Claude</b>에 한 번 더 교차 확인!</p>
+        <h4>📋 복붙 AI(0원) 최고 효율 사용법 <span class="usage-free">API 키 없음 · 0원</span></h4>
+        <ul class="usage-tips">
+          <li><b>① 검토=Claude / 노트=ChatGPT</b> — 1차·2차 <b>검토</b>는 미묘한 문법 함정에 날카로운 <b>Claude</b>, 5단계 <b>노트 작성</b>은 긴 JSON이 안 끊기고 무료 한도가 넉넉한 <b>ChatGPT</b>가 유리해요. 1단계의 <b>🎯 이 글에 어울리는 AI 조합</b> 카드가 입력 글을 분석해 실시간으로 알려 주고, 각 단계 버튼의 <b>추천</b> 배지도 자동으로 바뀌어요.</li>
+          <li><b>② 원클릭 루틴</b> — <b>[📋 복사 + ChatGPT 열기]</b> / <b>[📋 복사 + Claude 열기]</b>를 누르면 프롬프트가 복사되며 새 탭이 열려요 → 그대로 <b>붙여넣기(Ctrl+V / 길게 눌러 붙여넣기)</b> → 답변을 복사해 <b>[📋 클립보드에서 바로 붙여넣기]</b> 누르면 JSON이면 자동 적용까지 돼요. (새 탭이 막히면 버튼을 한 번 더 누르거나 chatgpt.com · claude.ai/new 를 직접 열어 붙여넣으세요.)</li>
+          <li><b>③ 답변이 잘렸을 때</b> — AI가 JSON을 중간에 끊으면 <b>✂️ 끊김 진단</b>과 함께 <b>[“이어서 써 줘” 프롬프트 복사]</b> 버튼이 떠요. 같은 AI 채팅에 붙여넣으면 끊긴 지점부터 이어서 받아요.</li>
+          <li><b>④ 0원 사전 체크 &amp; 긴 글 분할</b> — 1단계에서 AI 없이 단골 어법 함정을 먼저 의심 포인트로 잡아 주고, <b>2,500자 초과</b> 긴 개념은 문단·소제목 경계로 자동 분할해 파트별로 복사·적용한 뒤 <b>하나의 노트로 병합</b>해요.</li>
+          <li><b>⑤ A4 PDF</b> — 7단계 인쇄 창에서 <b>‘배경 그래픽’</b>을 꼭 켜면 모눈·형광펜·색상이 그대로 나와요.</li>
+        </ul>
       </section>
       <section class="usage-sec">
         <h4>7단계 한눈에</h4>
         <ol class="usage-steps">
-          <li><span class="um-n">1</span><span><b>개념/사진 넣기</b> <em>(고1~3 전체 통합 기준)</em></span></li>
+          <li><span class="um-n">1</span><span><b>개념 넣기 + AI 조합 분석</b> <em>(고1~3 전체 통합 기준)</em></span></li>
           <li><span class="um-n">2</span><span><b>디자인 7종 선택</b></span></li>
-          <li><span class="um-n">3</span><span><b>1차 검토</b></span></li>
+          <li><span class="um-n">3</span><span><b>1차 검토</b> <em>(Claude 추천)</em></span></li>
           <li><span class="um-n">4</span><span><b>수정 반영/유지</b></span></li>
-          <li><span class="um-n">5</span><span><b>노트 작성</b></span></li>
-          <li><span class="um-n">6</span><span><b>2차 검토</b></span></li>
+          <li><span class="um-n">5</span><span><b>노트 작성</b> <em>(ChatGPT 추천)</em></span></li>
+          <li><span class="um-n">6</span><span><b>2차 검토</b> <em>(Claude 추천 · 패치 전용)</em></span></li>
           <li><span class="um-n">7</span><span><b>완성</b> <em>(재생성 없이 7종 즉시 전환!)</em></span></li>
         </ol>
       </section>
       <section class="usage-sec">
-        <h4>🆕 2차 검토·긴 개념·0원 사전 체크</h4>
+        <h4>🆕 2차 검토 패치 · 보관함 백업</h4>
         <ul class="usage-tips">
           <li><b>2차 검토</b>는 노트 전체를 다시 쓰지 않고 <b>최소 패치(before → after)</b>만 받아 빠르게 고쳐요. 적용된 패치는 <b>↩ 되돌리기</b> 가능!</li>
-          <li><b>긴 개념(2,500자 초과)</b>은 문단·소제목 경계로 자동 분할 → 파트별로 만든 뒤 <b>하나의 노트로 병합</b>해요.</li>
-          <li><b>🛡 0원 사전 체크</b> — 1단계에서 AI 없이 단골 어법 함정을 먼저 의심 포인트로 잡아 줘요.</li>
-        </ul>
-      </section>
-      <section class="usage-sec">
-        <h4>🖨️ A4 PDF·인쇄 꿀팁</h4>
-        <ul class="usage-tips">
-          <li>인쇄 창에서 <b>‘배경 그래픽’</b> 켜기 — 모눈·형광펜·색상 그대로 나와요!</li>
+          <li>복사 전엔 <b>🔎 프롬프트 검사</b> 버튼으로 빠진 부분이 없는지 확인하고, <b>🗂 보관함 → JSON 백업</b>으로 PC ↔ 아이폰 노트를 옮겨요.</li>
           <li><b>‘시험 직전 치트시트’</b>는 2쪽 압축용, <b>‘딥그린 인포그래픽’</b>은 깔끔 정리용!</li>
-          <li>복사 전엔 <b>🔎 프롬프트 검사</b> 버튼으로 빠진 부분이 없는지 확인!</li>
         </ul>
       </section>
-      <p class="usage-footnote">데이터는 이 브라우저에만 저장되고, 자동 AI 모드에서만 Gemini 서버로 전송돼요.</p>
+      <p class="usage-footnote">모든 처리는 이 브라우저 안에서만 돼요 — 서버 전송·API 호출 없음(0원). AI 답변을 직접 복사해 붙여넣는 방식이라 ChatGPT · Claude의 무료 한도만 써요.</p>
     </div>
     <div class="usage-actions"><button type="button" class="btn primary" id="guideDone">닫기</button></div>
   </div>
@@ -460,6 +424,7 @@
 <script src="render.js"></script>
 <script src="note_ops.js"></script>
 <script src="trap_check.js"></script>
+<script src="ai_reco.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

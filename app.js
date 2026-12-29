@@ -1,7 +1,8 @@
 /* ============================================================
    app.js — 영어 AI 노트 스튜디오 7단계 흐름 제어
-   모드 A: Vercel Serverless(/api/note) → 무료 Gemini API
-   모드 B: 복붙 AI — 정밀 프롬프트 복사 → JSON 붙여넣기
+   복붙 AI 전용(0원) — 정밀 프롬프트 복사(+ ChatGPT/Claude 열기) → JSON 붙여넣기
+   · 입력 글 실시간 분석(ai_reco.js) → 단계별 추천 AI · 끊김 진단 · 이어 쓰기
+   · 서버(/api/note) 호출 없음 (api/note.js는 비활성 보존)
    보너스: 샘플로 7단계 바로 체험
    ============================================================ */
 (function () {
@@ -25,16 +26,20 @@
   var CHECK_AREAS = ['누락 항목', '앞뒤 용어 일관성', '예외 누락', '학년 수준 적합성', '표기 오류'];
   var TIP_JSON = '코드펜스(```json)와 앞뒤 설명은 자동으로 지워요. 그래도 안 되면 AI에게 “설명 없이 JSON 객체 하나만 다시 출력해 줘”라고 부탁해 보세요.';
 
+  var AI = window.AIRecommend || null;
+  var CONTINUE_PROMPT_DEFAULT = '[이어 쓰기 요청]\n위 JSON이 중간에 끊겼습니다. 끊긴 지점부터 끝까지 마크다운/설명 없이 이어서 출력해 주세요.';
+
   var state = {
-    mode: 'auto', step: 1, maxStep: 1,
-    unit: '', grade: '고1~3 전체', conceptText: '', photos: [],
+    mode: 'copy', /* 복붙 AI 전용 — 고정값 (예전 localStorage에 \'auto\'가 있어도 loadPrefs에서 강제로 copy로 바꾼다) */
+    step: 1, maxStep: 1,
+    unit: '', grade: '고1~3 전체', conceptText: '',
     design: 'goodnote', sample: false,
     review1: null, decisions: {}, note: null, review2: null,
-    loading: null, apiError: null, copyTab: 'one', zoom: 'fit',
+    loading: null, copyTab: 'one', zoom: 'fit',
     confirmCopy: null, inspectOpen: {}, promptOpen: {},
     library: [], currentId: null, autoPlaying: false,
     trapFindings: [], trapPick: {}, trapOpen: true,
-    progress: null, longState: null, copyPart: 1, copyPartNotes: {}, copyR1Parts: {},
+    progress: null, copyPart: 1, copyPartNotes: {}, copyR1Parts: {},
     review2Undo: null
   };
 
@@ -46,7 +51,9 @@
 
   function savePrefs() { lsSet(LS_PREFS, JSON.stringify({ design: state.design, grade: state.grade })); lsSet(LS_MODE, state.mode); }
   function loadPrefs() {
-    var m = lsGet(LS_MODE); if (m === 'auto' || m === 'copy') state.mode = m;
+    /* 복붙 AI 전용 개편: 예전에 localStorage에 mode='auto'가 저장돼 있어도 항상 'copy'로 강제 전환한다. */
+    state.mode = 'copy';
+    if (lsGet(LS_MODE) !== 'copy') { try { window.localStorage.setItem(LS_MODE, 'copy'); } catch (e) {} }
     try {
       var p = JSON.parse(lsGet(LS_PREFS) || '{}');
       if (p && isDesign(p.design)) state.design = p.design;
@@ -107,7 +114,7 @@
   }
 
   /* ============================================================
-     프롬프트 조립 (모드 B · 서버 api/note.js와 같은 규칙)
+     프롬프트 조립 (복붙 AI · 서버 api/note.js와 같은 규칙)
      ============================================================ */
   var COMMON_RULES = [
     '[필수 규칙]',
@@ -238,7 +245,6 @@
       '- 단원: ' + unitLabel(),
       '- 학년 수준: ' + state.grade + ' (' + gradeSpec(state.grade) + ')',
       isPart ? '- 이번 파트: 파트 ' + (state.copyPart || 1) + '/' + sp.count + ' — 전체 원문 중 이 파트만 검토하라(다른 파트는 따로 검토한 뒤 합친다).' : '',
-      state.photos.length ? '- 사진 ' + state.photos.length + '장이 함께 첨부되어 있다(교과서·필기 사진). 사진 속 개념과 아래 원문을 함께 검토하라.' : '',
       '',
       '[개념 원문]',
       '<<<원문',
@@ -376,7 +382,6 @@
       '- 학년 수준: ' + state.grade + ' (' + gradeSpec(state.grade) + ')',
       '- 선택한 디자인: ' + NoteRender.DESIGN_NAMES[state.design],
       '- 디자인 지시: ' + designSpec(state.design),
-      state.photos.length ? '- 사진 ' + state.photos.length + '장이 첨부되어 있다. 사진 속 개념을 읽어 원문과 함께 정리하라.' : '',
       '',
       '[개념 원문]',
       '<<<원문',
@@ -428,24 +433,62 @@
   function repairJson(s) {
     return String(s)
       .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+      .replace(/[\u200B-\u200D\u2060]/g, '')
       .replace(/\u00A0/g, ' ')
       .replace(/,\s*([}\]])/g, '$1');
   }
+
+  /* 스마트따옴표 복구: 문자열 밖의 “ ”는 JSON 구문 따옴표로, 문자열 안의 “ ”는 내용 속 인용으로 보고 \"로 이스케이프한다. */
+  function repairSmartQuotes(src, simple) {
+    var t = String(src == null ? '' : src);
+    if (!/[\u201C\u201D\u2018\u2019]/.test(t)) return t;
+    var out = '', inStr = false, i = 0, n = t.length;
+    while (i < n) {
+      var ch = t.charAt(i);
+      if (inStr) {
+        if (ch === '\\') {
+          out += ch + (i + 1 < n ? t.charAt(i + 1) : ''); i += 2; continue;
+        }
+        if (ch === '"') { out += ch; inStr = false; i++; continue; }
+        if (ch === '\u201C' || ch === '\u201D') {
+          if (simple) { out += '\\"'; i++; continue; }
+          var rest = t.slice(i + 1);
+          if (/^\s*(?:[,:}\]]|$)/.test(rest)) { out += '"'; inStr = false; }
+          else out += '\\"';
+          i++; continue;
+        }
+        if (ch === '\u2018' || ch === '\u2019') { out += "'"; i++; continue; }
+        out += ch; i++; continue;
+      }
+      if (ch === '"') { out += ch; inStr = true; i++; continue; }
+      if (ch === '\u201C' || ch === '\u201D') { out += '"'; inStr = true; i++; continue; }
+      if (ch === '\u2018' || ch === '\u2019') { out += "'"; i++; continue; }
+      out += ch; i++;
+    }
+    return out;
+  }
+
   function tryParseJson(raw) {
-    var cleaned = stripCodeFences(raw);
+    var cleaned = stripCodeFences(raw).replace(/[\u200B-\u200D\u2060]/g, '');
     if (!cleaned) return { ok: false, reason: 'empty', message: '붙여넣은 내용이 비어 있어요. AI가 답한 JSON을 복사해서 붙여넣어 주세요.' };
-    var sliced = sliceJsonObject(cleaned);
-    var candidates = [];
-    if (sliced) candidates.push(sliced);
-    candidates.push(cleaned);
+    var smart = repairSmartQuotes(cleaned, false);
+    var smartSimple = repairSmartQuotes(cleaned, true);
+    var variants = [cleaned];
+    if (smart !== cleaned) variants.push(smart);
+    if (smartSimple !== cleaned && smartSimple !== smart) variants.push(smartSimple);
+    var slicedAny = sliceJsonObject(cleaned) || sliceJsonObject(smart);
+    var candidates = [], seen = {};
+    var add = function (s) { if (s && !seen[s]) { seen[s] = 1; candidates.push(s); } };
+    variants.forEach(function (v) {
+      var rv = repairJson(v);
+      add(sliceJsonObject(v)); add(v);
+      if (rv !== v) { add(sliceJsonObject(rv)); add(rv); }
+    });
     var lastErr = null;
     for (var i = 0; i < candidates.length; i++) {
-      var c = candidates[i];
-      try { return { ok: true, value: JSON.parse(c) }; } catch (e) { lastErr = e; }
-      var r1 = repairJson(c);
-      try { return { ok: true, value: JSON.parse(r1), repaired: true }; } catch (e2) { lastErr = e2; }
+      try { return { ok: true, value: JSON.parse(candidates[i]), repaired: candidates[i] !== cleaned }; } catch (e) { lastErr = e; }
     }
-    var base = sliced || cleaned;
+    var base = slicedAny || smart || cleaned;
     var msg = String((lastErr && lastErr.message) || 'JSON 형식을 읽지 못했어요');
     var snippet = '';
     var m = /position (\d+)/.exec(msg);
@@ -453,10 +496,14 @@
       var pos = parseInt(m[1], 10);
       var a = Math.max(0, pos - 60), b = Math.min(base.length, pos + 60);
       snippet = (a > 0 ? '…' : '') + base.slice(a, pos) + '  ⟵ 여기쯤 ' + base.slice(pos, b) + (b < base.length ? '…' : '');
-    } else if (!sliced) {
+    } else if (!slicedAny) {
       snippet = cleaned.slice(0, 140) + (cleaned.length > 140 ? '…' : '');
     }
-    return { ok: false, reason: 'syntax', message: msg, snippet: snippet };
+    var diag = AI ? AI.diagnoseJson(cleaned, msg) : null;
+    return {
+      ok: false, reason: diag ? diag.kind : 'syntax', message: msg, snippet: snippet,
+      truncated: !!(diag && diag.truncated), diagnosed: diag
+    };
   }
 
   function unwrap(o, keys) {
@@ -616,12 +663,36 @@
   }
 
   function showJsonError(el, info) {
+    if (!el) return;
     el.hidden = false;
-    el.innerHTML = '<strong>⚠ ' + esc(info.title || 'JSON을 읽지 못했어요') + '</strong>' + esc(info.message || '') +
+    el.innerHTML = '<strong>' + esc(info.title || '⚠ JSON을 읽지 못했어요') + '</strong>' + esc(info.message || '') +
       (info.snippet ? '<pre>' + esc(info.snippet) + '</pre>' : '') +
-      '<div style="margin-top:6px">' + (info.tip || TIP_JSON) + '</div>';
+      '<div style="margin-top:6px">' + (info.tip || TIP_JSON) + '</div>' +
+      (info.contKey ? '<div class="je-continue">' +
+        '<button type="button" class="btn soft small" data-continue-copy="' + esc(info.contKey) + '">📋 “이어서 써 줘” 프롬프트 복사</button>' +
+        '<span class="hint">끊긴 지점(마지막 120자)부터 이어 받아요 — 같은 AI 채팅에 붙여넣으세요.</span></div>' : '');
   }
-  function clearJsonError(el) { el.hidden = true; el.innerHTML = ''; }
+  function clearJsonError(el) { if (!el) return; el.hidden = true; el.innerHTML = ''; }
+
+  /* 파싱 실패 → 끊김 진단이면 “이어서 써 줘” 버튼까지 붙여 안내한다 */
+  function showParseFailure(el, parsed, contKey) {
+    var d = (parsed && parsed.diagnosed) || null;
+    if (d && d.truncated) {
+      showJsonError(el, { title: d.title, message: d.message, snippet: (parsed && parsed.snippet) || '', tip: d.tip, contKey: contKey });
+      return;
+    }
+    if (d && d.kind === 'no_json') {
+      showJsonError(el, { title: d.title, message: d.message, snippet: (parsed && parsed.snippet) || '', tip: d.tip, contKey: '' });
+      return;
+    }
+    showJsonError(el, {
+      title: (d && d.kind === 'truncated') ? d.title : '',
+      message: (parsed && parsed.message) || '',
+      snippet: (parsed && parsed.snippet) || '',
+      tip: (d && d.tip) || '',
+      contKey: ''
+    });
+  }
 
   /* ============================================================
      상태 전환
@@ -633,16 +704,16 @@
   }
 
   function resetFromConcept() {
-    state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
+    state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null; state.inspectOpen = {};
-    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
+    state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.maxStep = Math.min(state.maxStep, 1);
     renderStepper();
   }
   function resetFromDesign() {
-    state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
+    state.note = null; state.review2 = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null;
-    state.longState = null; state.progress = null; state.copyPartNotes = {}; state.review2Undo = null;
+    state.progress = null; state.copyPartNotes = {}; state.review2Undo = null;
     state.maxStep = Math.min(state.maxStep, state.review1 ? 4 : 2);
     renderStepper();
   }
@@ -655,16 +726,6 @@
   /* ============================================================
      렌더링
      ============================================================ */
-  function renderModeNote() {
-    var el = $('#modeNote');
-    el.dataset.mode = state.mode;
-    if (state.mode === 'auto') {
-      el.innerHTML = '<div class="mn-in"><span class="mn-dot"></span><span><b>⚡ 자동 AI 모드</b> — Vercel에 올리면 무료 Gemini API가 <b>1차 검토 → 노트 작성 → 2차 검토</b>를 사이트 안에서 직접 실행해요. API 키는 서버 환경변수에만 숨겨져요. 아직 키가 없어도 <b>샘플 체험</b>과 <b>복붙 AI</b>는 바로 돼요.</span></div>';
-    } else {
-      el.innerHTML = '<div class="mn-in"><span class="mn-dot"></span><span><b>📋 복붙 AI 모드 (0원)</b> — 단계마다 정밀 프롬프트를 복사해 ChatGPT · Gemini · Claude 등 최상급 AI에 붙여넣고, 받은 JSON을 붙여넣으면 바로 노트가 완성돼요. API 키도 카드도 필요 없어요.</span></div>';
-    }
-  }
-
   function renderStepper() {
     $$('#stepper .stp').forEach(function (btn) {
       var n = +btn.dataset.step;
@@ -678,11 +739,6 @@
   }
 
   function render() {
-    $('#modeAuto').classList.toggle('on', state.mode === 'auto');
-    $('#modeCopy').classList.toggle('on', state.mode === 'copy');
-    $('#modeAuto').setAttribute('aria-pressed', String(state.mode === 'auto'));
-    $('#modeCopy').setAttribute('aria-pressed', String(state.mode === 'copy'));
-    renderModeNote();
     renderStepper();
     for (var i = 1; i <= 7; i++) { $('#step' + i).classList.toggle('active', i === state.step); }
     $('#sampleBanner').hidden = !state.sample;
@@ -712,12 +768,29 @@
 
   /* ---------- STEP 1 ---------- */
   function renderStep1() {
-    var isAuto = state.mode === 'auto';
-    $('#photoZone').hidden = !isAuto;
-    $('#photoNoteCopy').hidden = isAuto;
-    syncGrade(); updateCount(); renderPhotos(); renderTrapAndLong();
+    syncGrade(); updateCount(); renderTrapAndLong();
     if ($('#unitInput').value !== state.unit) $('#unitInput').value = state.unit;
     if ($('#conceptInput').value !== state.conceptText) $('#conceptInput').value = state.conceptText;
+  }
+
+  /* 입력 글 실시간 분석 → 이 글에 어울리는 AI 조합 카드 (0원 · 순수 JS) */
+  function renderAiCombo() {
+    var el = $('#aiCombo'); if (!el) return;
+    var raw = String(state.conceptText || '');
+    if (!AI || raw.trim().length < 15) { el.hidden = true; el.innerHTML = ''; return; }
+    var combo = AI.recommendCombo(raw, state.trapFindings);
+    var r = combo.review, g = combo.generate;
+    var meta = '이 글 ' + combo.length.toLocaleString() + '자 · 문단 ' + r.paragraphs + ' · 문장 ' + r.sentences +
+      ' · 함정 ' + combo.trapCount + '곳' + (combo.keywords.length ? ' · 키워드 ' + combo.keywords.slice(0, 4).join('/') : '');
+    el.hidden = false;
+    el.dataset.review = r.primary; el.dataset.generate = g.primary;
+    el.innerHTML = '<div class="ac-head"><span class="ac-title">🎯 이 글에 어울리는 AI 조합</span><span class="ac-meta">' + esc(meta) + '</span></div>' +
+      '<div class="ac-badges">' +
+        '<span class="ac-badge ' + esc(r.primary) + '">🔍 검토(1차·2차): <b>' + esc(r.label) + ' 추천</b></span>' +
+        '<span class="ac-badge ' + esc(g.primary) + '">✍️ 노트 작성: <b>' + esc(g.label) + ' 추천</b></span>' +
+        (g.long ? '<span class="ac-badge long">✂️ 긴 글 ' + r.length.toLocaleString() + '자 — 파트별 진행</span>' : '') +
+      '</div>' +
+      '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>';
   }
 
   /* ---------- 0원 사전 체크 · 긴 개념 분할 안내 (STEP 1) ---------- */
@@ -766,25 +839,19 @@
           ln.innerHTML = '<div class="ln-head"><span class="ln-tag">✂️ 긴 개념 자동 분할</span><b>' + raw.trim().length.toLocaleString() + '자 → ' + sp.count + '파트</b>' +
             '<span class="ln-sub">기준 ' + sp.threshold.toLocaleString() + '자 초과 · 문단·소제목·문장 경계로 자동 분할</span></div>' +
             '<div class="ln-parts">' + sp.parts.map(function (p) { return '<span class="ln-part" title="' + esc(p.head) + '"><b>파트 ' + p.index + '</b> ' + p.length.toLocaleString() + '자</span>'; }).join('') + '</div>' +
-            '<p class="ln-hint">⚡ 자동 AI는 파트별로 순서대로 만들며 하나로 합쳐요(실패한 파트만 다시 시도 가능). 📋 복붙 AI는 파트를 골라 진행해요.</p>';
+            '<p class="ln-hint">📋 복붙 AI는 파트를 골라 1차 검토·노트 작성을 차례로 진행해요. 파트별 결과를 모두 붙여넣으면 하나의 노트로 자동 병합돼요.</p>';
         } else {
           ln.className = 'long-note single';
           ln.innerHTML = '<span class="ln-tag soft">✂️ 분할 기준 ' + sp.threshold.toLocaleString() + '자</span> 현재 <b>' + raw.trim().length.toLocaleString() + '자</b> — 한 번에(단일 흐름) 처리해요.';
         }
       }
     }
+    renderAiCombo();
   }
   var trapTimer = null;
   function scheduleTrapCheck() {
     clearTimeout(trapTimer);
     trapTimer = setTimeout(function () { renderTrapAndLong(); }, 160);
-  }
-
-  function renderPhotos() {
-    var box = $('#photoList');
-    box.innerHTML = state.photos.map(function (p) {
-      return '<div class="photo-item"><img src="' + p.preview + '" alt="' + esc(p.name) + '"><span class="pi-name">' + esc(p.name) + '</span><button type="button" data-photo-remove="' + esc(p.id) + '" aria-label="사진 빼기">✕</button></div>';
-    }).join('');
   }
 
   /* ---------- STEP 2 ---------- */
@@ -813,7 +880,6 @@
     if (state.unit.trim()) c.push('<span class="chip">📘 <b>' + esc(state.unit.trim()) + '</b></span>');
     c.push('<span class="chip">🎓 <b>' + esc(state.grade) + '</b></span>');
     c.push('<span class="chip">✍️ <b>' + state.conceptText.trim().length.toLocaleString() + '자</b></span>');
-    if (state.photos.length) c.push('<span class="chip">📷 사진 <b>' + state.photos.length + '장</b></span>');
     c.push('<span class="chip">🎨 <b>' + esc(NoteRender.DESIGN_NAMES[state.design]) + '</b></span>');
     if (state.sample) c.push('<span class="chip chip-sample">✨ 샘플 데이터</span>');
     return c.join('');
@@ -827,7 +893,7 @@
     return c;
   }
 
-  /* ---------- 복사 전 확인 카드 · 🔎 프롬프트 검사 (모드 B) ---------- */
+  /* ---------- 복사 전 확인 카드 · 🔎 프롬프트 검사 (복붙 AI) ---------- */
   var COPY_PANELS = {
     one: { kind: 'oneshot', boxId: 'pcOneShot', copyId: 'copyOneShot', hintId: 'promptOneShotLen', preId: 'promptOneShot', label: '📋 프롬프트 복사', okMsg: '📋 한 번에 생성 프롬프트를 복사했어요' },
     r1: { kind: 'review1', boxId: 'pcR1', copyId: 'copyR1', hintId: 'promptR1Len', preId: 'promptR1', label: '📋 1차 검토 프롬프트 복사', okMsg: '📋 1차 검토 프롬프트를 복사했어요' },
@@ -986,6 +1052,16 @@
       '<span class="pc-k">' + esc(label) + '</span><span class="pc-v">' + valueHtml + '</span></div>';
   }
 
+  /* ---------- 입력 글 실시간 분석 → 단계별 추천 AI (순수 JS · 0원) ---------- */
+  function recoConceptFor(kind) {
+    if (kind === 'review1' || kind === 'generate') { var pt = activeCopyPart(); if (pt) return pt.text; }
+    return String(state.conceptText || '');
+  }
+  function recoFor(kind) {
+    if (!AI) return { primary: 'claude', label: 'Claude', reason: '', tip: '', keywords: [], trapCount: 0, length: 0, long: false, parts: 1 };
+    return AI.recommendAI(kind, recoConceptFor(kind), null, { skippedReview1: !state.review1 });
+  }
+
   function precopyHtml(kind, panel, promptText) {
     promptText = String(promptText == null ? '' : promptText);
     var p = COPY_PANELS[panel];
@@ -1020,10 +1096,22 @@
       '<span class="pc-badge ' + (st.ready ? 'ready">✅ 준비 완료' : 'warn">⚠️ 확인 필요') + '</span></div>' +
       '<div class="pc-grid">' + rows.join('') + '</div>';
 
+    /* 🎯 분석 이유 1줄 배지 + 두 AI 원클릭 버튼 (추천 AI에 자동 강조·추천 배지) */
+    var rec = recoFor(kind);
+    var claudeRec = rec.primary === 'claude';
+    out += '<div class="ai-reco" data-reco-panel="' + panel + '" data-reco-ai="' + esc(rec.primary) + '">' +
+      '<span class="ai-reco-tag">🎯 분석</span>' +
+      '<span class="ai-reco-txt"><b>' + esc(rec.label) + ' 추천</b> — ' + esc(rec.reason) +
+      (rec.tip ? ' <span class="ai-reco-tip">💡 ' + esc(rec.tip) + '</span>' : '') + '</span></div>';
+    out += '<div class="prompt-actions ai-actions">' +
+      '<button type="button" class="btn small ai-open chatgpt' + (claudeRec ? '' : ' reco') + '" data-copy-open="' + panel + '|chatgpt" data-ai-btn="chatgpt">📋 복사 + ChatGPT 열기' + (claudeRec ? '' : ' <span class="reco-pill">추천</span>') + '</button>' +
+      '<button type="button" class="btn small ai-open claude' + (claudeRec ? ' reco' : '') + '" data-copy-open="' + panel + '|claude" data-ai-btn="claude">📋 복사 + Claude 열기' + (claudeRec ? ' <span class="reco-pill">추천</span>' : '') + '</button>' +
+      '</div>';
+
     out += '<div class="prompt-actions pc-actions">' +
       '<button type="button" class="btn primary small" id="' + p.copyId + '" data-copy="' + panel + '">' + esc(p.label) + '</button>' +
       '<button type="button" class="btn ghost small pc-inspect-btn" data-pc-inspect="' + panel + '" title="단축키: Alt+I">🔎 프롬프트 검사</button>' +
-      '<span class="hint" id="' + p.hintId + '">약 ' + promptText.length.toLocaleString() + '자</span>' +
+      '<span class="hint" id="' + p.hintId + '">약 ' + promptText.length.toLocaleString() + '자 · 무료 횟수 1회</span>' +
       '</div>';
 
     if (state.confirmCopy === panel && !st.ready) {
@@ -1103,6 +1191,77 @@
     render();
   }
 
+  /* ---------- 원클릭 [복사 + ChatGPT/Claude 열기] ---------- */
+  function openAIWindow(aiKey) {
+    var url = AI ? AI.aiTargetUrl(aiKey) : '';
+    if (!url) return '';
+    try {
+      /* 반드시 사용자 클릭 핸들러 안에서 동기 호출 — 팝업 차단을 피한다 */
+      var w = window.open(url, '_blank', 'noopener,noreferrer');
+      if (w) { try { w.opener = null; } catch (e) {} }
+      return url;
+    } catch (e) {
+      try {
+        var a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener noreferrer';
+        a.style.display = 'none'; document.body.appendChild(a); a.click(); a.remove();
+      } catch (e2) {}
+      return url;
+    }
+  }
+
+  function handleCopyOpen(panel, aiKey) {
+    var p = COPY_PANELS[panel]; if (!p) return;
+    var ai = (AI && AI.normAi(aiKey)) || aiKey;
+    var st = precopyStatus(p.kind);
+    if (!st.ready && state.confirmCopy !== panel) {
+      state.confirmCopy = panel; render();
+      scrollToSelector('[data-pc-confirm="' + panel + '"]');
+      toast('⚠ ' + confirmCopyMsg(st) + ' — 한 번 더 누르면 그대로 복사해서 열어요');
+      return;
+    }
+    var hadConfirm = state.confirmCopy;
+    state.confirmCopy = null;
+    var prompt = promptForPanel(panel);
+    var label = (AI && AI.aiLabel(ai)) || ai;
+    /* 클립보드 쓰기 시작 + 새 탭 열기 모두 이 클릭 핸들러 안에서 동기적으로 */
+    copyText(prompt, '✅ 복사됨! ' + label + '에 붙여넣기(Ctrl+V)만 하세요');
+    openAIWindow(ai);
+    if (hadConfirm) render();
+  }
+
+  /* ---------- [📋 클립보드에서 바로 붙여넣기] ---------- */
+  function handleClipPaste(btn) {
+    var targetId = btn.getAttribute('data-target'), applyId = btn.getAttribute('data-apply');
+    var ta = $('#' + targetId);
+    if (!ta) return;
+    var manual = '붙여넣을 칸을 길게 누르거나 Ctrl+V로 붙여넣어 주세요';
+    if (!navigator.clipboard || typeof navigator.clipboard.readText !== 'function') {
+      toast('이 브라우저는 클립보드 읽기가 안 돼요 — ' + manual);
+      try { ta.focus(); } catch (e) {}
+      return;
+    }
+    navigator.clipboard.readText().then(function (text) {
+      text = String(text || '');
+      if (!text.trim()) { toast('클립보드가 비어 있어요 — AI가 답한 JSON을 먼저 복사해 주세요'); return; }
+      ta.value = text;
+      try { ta.dispatchEvent(new Event('input', { bubbles: true })); } catch (e) {}
+      var parsed = tryParseJson(text);
+      var applyBtn = $('#' + applyId);
+      if (parsed.ok) toast('📋 클립보드에서 붙여넣었어요 — JSON을 확인하고 바로 적용할게요');
+      else toast('📋 붙여넣었어요 — JSON을 읽지 못해 아래 안내를 띄웠어요. ' + manual);
+      if (applyBtn) applyBtn.click();
+    }, function () {
+      toast('클립보드 읽기 권한이 거절됐어요 — ' + manual);
+      try { ta.focus(); } catch (e) {}
+    });
+  }
+
+  function handleContinueCopy(key) {
+    var ta = $('#' + key);
+    var pr = AI ? AI.buildContinuePrompt(ta ? ta.value : '') : CONTINUE_PROMPT_DEFAULT;
+    copyText(pr, '📋 “이어서 써 줘” 프롬프트를 복사했어요 — 같은 AI 채팅에 붙여넣어 이어 받으세요');
+  }
+
   function runInspectPanel(panel) {
     if (!COPY_PANELS[panel]) return;
     state.inspectOpen = state.inspectOpen || {};
@@ -1119,7 +1278,7 @@
     if (state.promptOpen[panel]) scrollToSelector('#' + p.preId);
   }
 
-  /* ---------- 긴 개념: 복붙 AI 파트 선택 바 · 자동 AI 진행 표 ---------- */
+  /* ---------- 긴 개념: 복붙 AI 파트 선택 바 ---------- */
   function renderPartBar(kind) {
     var el = $('#' + (kind === 'review1' ? 's3PartBar' : 's5PartBar'));
     if (!el) return;
@@ -1140,28 +1299,6 @@
       '<p class="pb-hint">' + (allDone ? '✅ 모든 파트가 적용됐어요.' : ((isR1 ? '파트별 1차 검토 JSON을 모두 붙여넣으면 하나로 합쳐져요.' : '파트별 노트 JSON을 모두 붙여넣으면 PART 번호를 다시 매겨 하나의 노트로 자동 병합해요.') + ' 현재 파트 ' + cur + ' · ' + sp.parts[cur - 1].length.toLocaleString() + '자 · ' + esc(sp.parts[cur - 1].head))) + '</p>';
   }
 
-  function longProgressHtml(phase) {
-    var sp = conceptSplit();
-    if (!sp.split || state.sample || !state.longState) return '';
-    var box = state.longState[phase]; if (!box) return '';
-    var isR1 = phase === 'review1';
-    var doneN = 0, failN = 0;
-    var rows = sp.parts.map(function (p) {
-      var i = p.index, done = !!box.done[i], failed = box.failed && box.failed[i];
-      var cur = !!(state.progress && state.progress.phase === phase && state.progress.part === i && state.loading === phase);
-      if (done) doneN++;
-      if (failed && !done) failN++;
-      var stTxt = done ? '✓ 완료' : (failed && !done ? '✕ 실패' : (cur ? '⏳ 진행 중' : '· 대기'));
-      var cls = done ? 'done' : (failed && !done ? 'fail' : (cur ? 'run' : 'wait'));
-      var detail = done
-        ? (isR1 ? ((box.results[i] && box.results[i].issues) ? box.results[i].issues.length + '건 지적' : '검토 완료') : ((box.notes[i] && box.notes[i].sections) ? box.notes[i].sections.length + '파트 노트' : '작성 완료'))
-        : (failed && !done ? String(failed.message || failed.code || '').slice(0, 70) : (p.length.toLocaleString() + '자 · ' + p.head));
-      return '<li class="lp-row ' + cls + '"><span class="lp-badge">파트 ' + i + '</span><span class="lp-state">' + stTxt + '</span><span class="lp-detail">' + esc(detail) + '</span></li>';
-    }).join('');
-    var tail = (failN && !state.loading) ? '<div class="lp-retry"><button type="button" class="btn soft small" data-action="retry" data-step="' + phase + '">↻ 실패한 파트 ' + failN + '개만 다시 시도</button></div>' : '';
-    return '<div class="long-progress" data-phase="' + phase + '"><div class="lp-head"><b>✂️ ' + (isR1 ? '1차 검토' : '노트 작성') + ' 파트별 진행</b><span>' + doneN + '/' + sp.count + ' 파트 완료' + (failN ? ' · 실패 ' + failN : '') + '</span></div><ul class="lp-list">' + rows + '</ul>' + tail + '</div>';
-  }
-
   /* ---------- STEP 3 ---------- */
   function review1ResultHtml(r) {
     var issues = r.issues || []; var c = sevCounts(issues);
@@ -1179,8 +1316,7 @@
   }
 
   function renderStep3() {
-    $('#s3Auto').hidden = !(!state.sample && state.mode === 'auto');
-    $('#s3Copy').hidden = !(!state.sample && state.mode === 'copy');
+    $('#s3Copy').hidden = state.sample;
     $('#s3Summary').innerHTML = summaryChips();
 
     var sp3 = conceptSplit();
@@ -1203,16 +1339,6 @@
     $('#s3OnePanel').hidden = state.copyTab !== 'one';
     $('#s3StepPanel').hidden = state.copyTab !== 'step';
 
-    var st = longProgressHtml('review1');
-    if (state.loading === 'review1') {
-      var pr = state.progress && state.progress.phase === 'review1' ? state.progress : null;
-      if (pr) {
-        var pp = conceptPart(pr.part) || { length: 0 };
-        st += loadingHtml('1차 검토 ' + pr.part + '/' + pr.total + ' 파트 진행 중…', '파트 ' + pr.part + ' (' + pp.length.toLocaleString() + '자) — 오류·모호한 표기·빠진 예외를 찾고 있어요');
-      } else st += loadingHtml('1차 개념 검토 중…', '오류 · 모호한 표기 · 빠진 예외 · 오탈자를 꼼꼼히 찾고 있어요');
-    } else if (state.apiError && state.apiError.step === 'review1') st += errorHtml(state.apiError, 'review1');
-    $('#s3Status').innerHTML = st;
-
     var res = '';
     if (state.loading === 'review1' && state.sample) res = '<div class="result-box">' + loadingHtml('샘플 1차 검토를 실행하는 중…', '잠깐만요, 지적 사항을 정리하고 있어요') + '</div>';
     else if (state.review1) res = review1ResultHtml(state.review1);
@@ -1231,7 +1357,6 @@
     $('#s3Extra').innerHTML = extra;
 
     $('#toStep4').disabled = !state.review1;
-    $('#s3RunBtn').disabled = state.loading === 'review1';
   }
 
   /* ---------- STEP 4 ---------- */
@@ -1296,8 +1421,7 @@
   }
 
   function renderStep5() {
-    $('#s5Auto').hidden = !(!state.sample && state.mode === 'auto');
-    $('#s5Copy').hidden = !(!state.sample && state.mode === 'copy');
+    $('#s5Copy').hidden = state.sample;
     var d = decisionPayload();
     $('#s5Summary').innerHTML = summaryChips() + '<span class="chip">✔ 반영 <b>' + d.accepted.length + '</b>건</span><span class="chip">무시 <b>' + d.ignored.length + '</b>건</span>';
 
@@ -1316,16 +1440,6 @@
     if ($('#wholeNoteWrap')) $('#wholeNoteWrap').hidden = !(sp5.split && state.mode === 'copy' && !state.sample);
     $('#s5OneNote').innerHTML = state.note ? '한 번에 생성에서 받은 노트가 이미 있어요 — 그대로 6단계로 넘어가거나, 아래에서 다시 받은 노트로 바꿀 수 있어요.' : '';
 
-    var st = longProgressHtml('generate');
-    if (state.loading === 'generate') {
-      var pr = state.progress && state.progress.phase === 'generate' ? state.progress : null;
-      if (pr) {
-        var pp = conceptPart(pr.part) || { length: 0 };
-        st += loadingHtml('노트 작성 ' + pr.part + '/' + pr.total + ' 파트 만드는 중…', '파트 ' + pr.part + ' (' + pp.length.toLocaleString() + '자) — ‘' + NoteRender.DESIGN_NAMES[state.design] + '’ 구조로 섹션과 도식, 스스로 확인을 만들고 있어요');
-      } else st += loadingHtml('AI가 노트를 쓰고 있어요…', '‘' + NoteRender.DESIGN_NAMES[state.design] + '’ 구조로 섹션과 도식, 스스로 확인을 만들고 있어요');
-    } else if (state.apiError && state.apiError.step === 'generate') st += errorHtml(state.apiError, 'generate');
-    $('#s5Status').innerHTML = st;
-
     var res = '';
     if (state.loading === 'generate' && state.sample) res = '<div class="result-box">' + loadingHtml('샘플 노트를 쓰는 중…', '섹션과 문답을 정리하고 있어요') + '</div>';
     else if (state.note) res = noteResultHtml(state.note);
@@ -1341,7 +1455,6 @@
     $('#s5Extra').innerHTML = extra;
 
     $('#toStep6').disabled = !state.note;
-    $('#s5RunBtn').disabled = state.loading === 'generate' || !state.review1;
   }
 
   /* ---------- STEP 6 ---------- */
@@ -1396,15 +1509,9 @@
   }
 
   function renderStep6() {
-    $('#s6Auto').hidden = !(!state.sample && state.mode === 'auto');
-    $('#s6Copy').hidden = !(!state.sample && state.mode === 'copy');
+    $('#s6Copy').hidden = state.sample;
     var pR2 = state.note ? buildReview2Prompt() : REVIEW2_NO_NOTE;
     renderPrecopy('r2', 'review2', pR2);
-
-    var st = '';
-    if (state.loading === 'review2') st = loadingHtml('2차 전체 검토 중…', '원문 대비 누락 · 용어 일관성 · 예외 · 학년 수준 · 표기를 확인하고 최소 패치만 받고 있어요');
-    else if (state.apiError && state.apiError.step === 'review2') st = errorHtml(state.apiError, 'review2');
-    $('#s6Status').innerHTML = st;
 
     var res = '';
     if (state.loading === 'review2' && state.sample) res = '<div class="result-box">' + loadingHtml('샘플 2차 검토를 실행하는 중…', '노트 전체를 다시 읽고 있어요') + '</div>';
@@ -1420,7 +1527,6 @@
     $('#s6Extra').innerHTML = extra;
 
     $('#toStep7').disabled = !state.note;
-    $('#s6RunBtn').disabled = state.loading === 'review2' || !state.note;
   }
 
   /* ---------- STEP 7 ---------- */
@@ -1462,241 +1568,6 @@
     var fw = Math.round(sheetW * s), fh = Math.round(sheetH * s);
     frame.style.width = fw + 'px'; frame.style.height = fh + 'px';
     vp.classList.toggle('zoom100', zoomed && fw > vpW - pad + 1);
-  }
-
-  /* ============================================================
-     API (모드 A) · 오류 안내
-     ============================================================ */
-  function apiCall(step, payload) {
-    var ctrl = new AbortController();
-    var timer = setTimeout(function () { ctrl.abort(); }, 120000);
-    var body = { step: step };
-    for (var k in payload) { if (Object.prototype.hasOwnProperty.call(payload, k)) body[k] = payload[k]; }
-    return fetch('/api/note', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: ctrl.signal })
-      .then(function (res) {
-        clearTimeout(timer);
-        return res.text().then(function (txt) {
-          var data = null;
-          try { data = JSON.parse(txt); } catch (e) { data = null; }
-          if (!data || typeof data !== 'object') {
-            var noApi = (res.status === 404 || res.status === 405 || res.status === 501);
-            var err = new Error(noApi ? '이 주소에는 /api/note 서버가 없어요.' : (res.status === 504 ? 'AI 서버가 제한 시간 안에 답을 끝내지 못했어요 (HTTP 504). 잠시 뒤 다시 시도해 주세요.' : ('서버 응답을 읽지 못했어요 (HTTP ' + res.status + ').')));
-            err.code = noApi ? 'NO_ENDPOINT' : ('HTTP_' + res.status);
-            throw err;
-          }
-          if (!res.ok || data.ok === false) {
-            var e2 = new Error(data.message || ('요청을 처리하지 못했어요 (HTTP ' + res.status + ').'));
-            e2.code = data.code || ('HTTP_' + res.status);
-            e2.setup = data.setup; e2.detail = data.detail || data.raw; e2.modelDefault = data.modelDefault;
-            throw e2;
-          }
-          return data;
-        });
-      }, function (e) {
-        clearTimeout(timer);
-        var err = new Error(e && e.name === 'AbortError' ? '응답이 너무 오래 걸려서 멈췄어요 (2분 초과).' : '서버에 연결하지 못했어요. 인터넷 연결을 확인해 주세요.');
-        err.code = e && e.name === 'AbortError' ? 'TIMEOUT' : 'NETWORK';
-        throw err;
-      });
-  }
-
-  function normalizeApiError(err, step) {
-    return { step: step, code: (err && err.code) ? String(err.code) : 'UNKNOWN', message: (err && err.message) || '알 수 없는 문제가 생겼어요.', raw: err && err.detail ? String(err.detail).slice(0, 400) : '', modelDefault: err && err.modelDefault };
-  }
-
-  /* 응답에 어떤 모델이 답했는지 알려 주면 토스트에 짧게 덧붙인다 (예비 모델 자동 전환·병렬 구출 표시) */
-  function modelNote(res) {
-    if (!res || !res.model) return '';
-    var th = res.thinking && res.thinking.level ? ' · thinking ' + res.thinking.level : '';
-    var how = res.hedged ? ' (병렬 예비 모델 구출)' : (res.fallbackUsed ? ' (예비 모델 자동 전환)' : '');
-    return ' · ' + res.model + how + th;
-  }
-
-  function errorHtml(err, step) {
-    var retry = '<button type="button" class="btn ghost small" data-action="retry" data-step="' + step + '">↻ 다시 시도</button>';
-    var toCopy = '<button type="button" class="btn soft small" data-action="switch-copy">📋 복붙 AI 모드로 전환</button>';
-    var toSample = '<button type="button" class="btn ghost small" data-action="use-sample">✨ 샘플 결과로 보기</button>';
-    var title = { review1: '1차 개념 검토', generate: '노트 작성', review2: '2차 전체 검토' }[step] || '자동 AI';
-    if (err.code === 'NO_API_KEY') {
-      return '<div class="guide-card">' +
-        '<h4>🔑 무료 Gemini API 키가 아직 연결되지 않았어요</h4>' +
-        '<p>자동 AI 모드를 쓰려면 Vercel 프로젝트에 무료 Gemini API 키를 환경변수로 <b>한 번만</b> 넣어 주세요. 키는 서버에서만 쓰이고 브라우저에는 절대 나오지 않아요.</p>' +
-        '<ol>' +
-        '<li><b>Google AI Studio</b>(<code>aistudio.google.com</code>)에서 <b>Get API key</b>로 무료 키를 만들어요 · 카드 등록 없음.</li>' +
-        '<li><b>Vercel</b> 프로젝트 → <b>Settings → Environment Variables</b>에 이름 <code>GEMINI_API_KEY</code>, 값에 키를 넣고 저장해요.</li>' +
-        '<li><b>Redeploy</b> 한 번 누르면 끝! 기본 모델은 <code>' + esc(err.modelDefault || 'gemini-helium') + '</code>이고, 원하면 <code>GEMINI_MODEL</code>로 바꿔요.</li>' +
-        '</ol>' +
-        '<div class="guide-actions">' + toCopy + toSample + retry + '</div>' +
-        '<div class="guide-meta">지금 당장 해 보고 싶다면 — 샘플 체험이나 복붙 AI 모드(0원)는 API 키 없이도 바로 돼요.</div>' +
-        '</div>';
-    }
-    if (err.code === 'NO_ENDPOINT' || err.code === 'HTTP_404') {
-      return '<div class="guide-card">' +
-        '<h4>🛰 지금은 서버(/api/note)가 없는 곳에서 열려 있어요</h4>' +
-        '<p>로컬 파일이나 일반 정적 서버로 미리보기 중이에요. <b>Vercel에 올리면</b> <code>api/note.js</code>가 자동으로 연결돼 무료 Gemini가 실행돼요.</p>' +
-        '<div class="guide-actions">' + toCopy + toSample + '</div>' +
-        '<div class="guide-meta">Vercel 설정은 README.md의 3분 가이드를 그대로 따라 하면 돼요.</div>' +
-        '</div>';
-    }
-    if (err.code === 'RATE_LIMIT' || err.code === 'QUOTA' || err.code === 'HTTP_429') {
-      return '<div class="guide-card err"><h4>⏳ 지금은 무료 사용량이 바쁘거나 한도에 닿았어요</h4>' +
-        '<p>' + esc(err.message) + ' 잠깐 뒤에 다시 시도하거나, 복붙 AI 모드로 최상급 AI를 쓰면 언제든 부담 없이 만들 수 있어요.</p>' +
-        '<div class="guide-actions">' + retry + toCopy + toSample + '</div></div>';
-    }
-    if (err.code === 'BAD_JSON' || err.code === 'BAD_SCHEMA' || err.code === 'TRUNCATED') {
-      return '<div class="guide-card err"><h4>🧩 AI 응답을 노트 JSON으로 읽지 못했어요</h4>' +
-        '<p>' + esc(err.message) + ' 한 번 더 시도하면 대부분 해결돼요. 계속 안 되면 복붙 AI 모드로 최상급 AI에 같은 프롬프트를 써 보세요.</p>' +
-        (err.raw ? '<pre class="prompt-pre" style="max-height:120px;border:1px solid #f5c2c2;border-radius:8px;margin-top:8px;background:#fff">' + esc(err.raw) + '</pre>' : '') +
-        '<div class="guide-actions">' + retry + toCopy + '</div></div>';
-    }
-    return '<div class="guide-card err"><h4>⚠ ' + esc(title) + ' 중 문제가 생겼어요</h4>' +
-      '<p>' + esc(err.message) + '</p>' +
-      '<div class="guide-actions">' + retry + toCopy + toSample + '</div></div>';
-  }
-
-  /* ---------- 긴 개념 자동 분할: 파트 상태 ---------- */
-  function longKey() {
-    var raw = String(state.conceptText || '');
-    var sp = conceptSplit();
-    return sp.count + '|' + raw.length + '|' + raw.slice(0, 40) + '|' + raw.slice(-40);
-  }
-  function ensureLongState() {
-    var key = longKey();
-    if (!state.longState || state.longState.key !== key) {
-      state.longState = { key: key, review1: { done: {}, results: {}, failed: {} }, generate: { done: {}, notes: {}, failed: {} }, decisionSig: null };
-    }
-    return state.longState;
-  }
-
-  async function runAutoReview1Long(sp) {
-    var ls = ensureLongState();
-    var box = ls.review1;
-    state.loading = 'review1'; state.apiError = null;
-    var usedModel = '';
-    for (var i = 0; i < sp.parts.length; i++) {
-      var part = sp.parts[i];
-      if (box.done[part.index]) continue;
-      box.failed[part.index] = null;
-      state.progress = { phase: 'review1', part: part.index, total: sp.count };
-      render();
-      try {
-        var res = await apiCall('review1', {
-          unit: state.unit, grade: state.grade, design: state.design,
-          conceptText: part.text,
-          images: part.index === 1 ? state.photos.map(function (p) { return { mimeType: p.mime, data: p.data }; }) : [],
-          hints: trapHintsFor(part.text),
-          partIndex: part.index, partTotal: sp.count
-        });
-        var r1 = normalizeReview1(res.data);
-        if (!r1.ok) { var e0 = new Error(r1.error); e0.code = 'BAD_SCHEMA'; throw e0; }
-        box.results[part.index] = r1.value; box.done[part.index] = true;
-        usedModel = usedModel || res.model;
-      } catch (err) {
-        box.failed[part.index] = normalizeApiError(err, 'review1');
-        state.apiError = box.failed[part.index];
-        state.loading = null; state.progress = null; render();
-        toast('1차 검토 파트 ' + part.index + '에서 문제가 생겼어요 — 실패한 파트만 다시 시도할 수 있어요');
-        return;
-      }
-    }
-    var issues = [], summaries = [];
-    sp.parts.forEach(function (part) {
-      var r = box.results[part.index]; if (!r) return;
-      if (r.summary) summaries.push('[파트 ' + part.index + '] ' + r.summary);
-      (r.issues || []).forEach(function (it, k) {
-        var copy = clone(it);
-        copy.id = 'p' + part.index + '-' + (it.id || ('r1-' + (k + 1)));
-        copy.location = copy.location ? ('[파트 ' + part.index + '] ' + copy.location) : ('[파트 ' + part.index + ']');
-        issues.push(copy);
-      });
-    });
-    state.review1 = { summary: summaries.join(' '), issues: issues, parts: sp.count };
-    state.decisions = {};
-    issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = null; state.review2 = null; state.currentId = null; state.review2Undo = null;
-    state.maxStep = Math.max(state.maxStep, 4);
-    state.loading = null; state.progress = null;
-    render();
-    toast('🤖 1차 검토 완료 — ' + sp.count + '파트 · 지적 ' + issues.length + '건' + (usedModel ? ' · ' + usedModel : ''));
-  }
-
-  async function runAutoGenerateLong(sp) {
-    var ls = ensureLongState();
-    var d = decisionPayload();
-    var sig = JSON.stringify(d.accepted.map(function (a) { return a.id + ':' + (a.corrected || a.suggestion || ''); })) + '|' + JSON.stringify(d.ignored.map(function (a) { return a.id; }));
-    if (!ls.decisionSig) ls.decisionSig = sig;
-    else if (ls.decisionSig !== sig) { ls.generate = { done: {}, notes: {}, failed: {} }; ls.decisionSig = sig; state.note = null; state.review2 = null; }
-    var box = ls.generate;
-    state.loading = 'generate'; state.apiError = null;
-    var usedModel = '';
-    for (var i = 0; i < sp.parts.length; i++) {
-      var part = sp.parts[i];
-      if (box.done[part.index]) continue;
-      box.failed[part.index] = null;
-      state.progress = { phase: 'generate', part: part.index, total: sp.count };
-      render();
-      try {
-        var res = await apiCall('generate', {
-          unit: state.unit, grade: state.grade, design: state.design,
-          conceptText: part.text, review1: state.review1, accepted: d.accepted, ignored: d.ignored,
-          partIndex: part.index, partTotal: sp.count
-        });
-        var nn = normalizeNote(res.data);
-        if (!nn.ok) { var e0 = new Error(nn.error); e0.code = 'BAD_SCHEMA'; throw e0; }
-        box.notes[part.index] = nn.value; box.done[part.index] = true;
-        usedModel = usedModel || res.model;
-      } catch (err) {
-        box.failed[part.index] = normalizeApiError(err, 'generate');
-        state.apiError = box.failed[part.index];
-        state.loading = null; state.progress = null; render();
-        toast('노트 작성 파트 ' + part.index + '에서 문제가 생겼어요 — 실패한 파트만 다시 시도할 수 있어요');
-        return;
-      }
-    }
-    var notes = sp.parts.map(function (p) { return box.notes[p.index]; }).filter(Boolean);
-    var merged = (window.NoteOps && NoteOps.mergeNotes) ? NoteOps.mergeNotes(notes, { unit: state.unit }) : notes[0];
-    var nm = normalizeNote(merged);
-    state.note = nm.ok ? nm.value : merged;
-    state.review2 = null; state.currentId = null; state.review2Undo = null;
-    state.maxStep = Math.max(state.maxStep, 6);
-    state.loading = null; state.progress = null;
-    render();
-    var c = NoteRender.countNote(state.note);
-    toast('🤖 노트 작성 완료 — ' + sp.count + '파트 병합 · ' + c.sections + '파트 노트' + (usedModel ? ' · ' + usedModel : ''));
-  }
-
-  async function runAutoReview1() {
-    if (state.loading) return;
-    var sp = conceptSplit();
-    if (sp.split && !state.sample) return runAutoReview1Long(sp);
-    state.loading = 'review1'; state.apiError = null; render();
-    try {
-      var res = await apiCall('review1', { unit: state.unit, grade: state.grade, conceptText: state.conceptText, images: state.photos.map(function (p) { return { mimeType: p.mime, data: p.data }; }), design: state.design, hints: trapHintsAll() });
-      var r1 = normalizeReview1(res.data);
-      if (!r1.ok) { var e = new Error(r1.error); e.code = 'BAD_SCHEMA'; throw e; }
-      state.review1 = r1.value; state.decisions = {};
-      state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-      state.note = null; state.review2 = null; state.currentId = null; state.review2Undo = null;
-      state.maxStep = Math.max(state.maxStep, 4);
-    } catch (err) { state.apiError = normalizeApiError(err, 'review1'); }
-    state.loading = null; render();
-    if (state.review1) toast('🤖 1차 검토 완료 — 지적 ' + state.review1.issues.length + '건' + modelNote(typeof res !== 'undefined' ? res : null));
-  }
-  async function runAutoGenerate() {
-    if (state.loading || !state.review1) return;
-    var sp = conceptSplit();
-    if (sp.split && !state.sample) return runAutoGenerateLong(sp);
-    state.loading = 'generate'; state.apiError = null; render();
-    try {
-      var d = decisionPayload();
-      var res = await apiCall('generate', { unit: state.unit, grade: state.grade, design: state.design, conceptText: state.conceptText, review1: state.review1, accepted: d.accepted, ignored: d.ignored });
-      var nn = normalizeNote(res.data);
-      if (!nn.ok) { var e = new Error(nn.error); e.code = 'BAD_SCHEMA'; throw e; }
-      state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null;
-      state.maxStep = Math.max(state.maxStep, 6);
-    } catch (err) { state.apiError = normalizeApiError(err, 'generate'); }
-    state.loading = null; render();
-    if (state.note) toast('🤖 노트 작성 완료!' + modelNote(typeof res !== 'undefined' ? res : null));
   }
 
   /* 2차 검토 결과를 현재 노트에 반영 — 패치(before→after) 안전 치환 + 실패 항목 투명 표시 + 되돌리기용 원본 */
@@ -1742,50 +1613,32 @@
     toast('↩ 2차 검토 패치 적용을 되돌렸어요 — 원래 노트로 복원했어요');
   }
 
-  async function runAutoReview2() {
-    if (state.loading || !state.note) return;
-    state.loading = 'review2'; state.apiError = null; render();
-    try {
-      var res = await apiCall('review2', { unit: state.unit, grade: state.grade, design: state.design, note: state.note, conceptText: state.conceptText });
-      var n2 = normalizeReview2(res.data);
-      if (!n2.ok) { var e = new Error(n2.error); e.code = 'BAD_SCHEMA'; throw e; }
-      commitReview2(n2.value);
-    } catch (err) { state.apiError = normalizeApiError(err, 'review2'); }
-    state.loading = null; render();
-    if (state.review2) {
-      var ps = state.review2.patchStats;
-      toast('🤖 2차 검토 완료' + (ps && ps.total ? ' — 패치 ' + ps.applied + '/' + ps.total + ' 적용' : '') + modelNote(typeof res !== 'undefined' ? res : null));
-    }
-  }
-
   /* ============================================================
      샘플 체험
      ============================================================ */
   function applySampleInputs() {
     state.sample = true;
     state.unit = SAMPLE.unit; state.grade = normGrade(SAMPLE.grade, state.grade); state.design = SAMPLE.design;
-    state.conceptText = SAMPLE.conceptText; state.photos = [];
+    state.conceptText = SAMPLE.conceptText;
     $('#unitInput').value = state.unit; $('#conceptInput').value = state.conceptText; $('#txtName').textContent = '';
-    updateCount(); syncGrade(); renderPhotos();
+    updateCount(); syncGrade();
   }
   function startSample() {
     applySampleInputs();
-    state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
-    state.apiError = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     state.maxStep = Math.max(state.maxStep, 2);
     state.step = 1; render(); window.scrollTo(0, 0);
     toast('✨ 샘플 데이터를 불러왔어요 — ‘다음’을 누르면 7단계가 차례로 진행돼요');
   }
   function exitSample() {
-    state.sample = false; state.autoPlaying = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
-    state.apiError = null; state.loading = null; state.currentId = null; state.maxStep = 1; state.step = 1;
+    state.sample = false; state.autoPlaying = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.maxStep = 1; state.step = 1;
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     render(); window.scrollTo(0, 0);
     toast('샘플 모드를 껐어요 — 입력은 그대로 두었으니 직접 고쳐 써도 돼요');
   }
   async function runSampleReview1(silent) {
-    state.loading = 'review1'; state.apiError = null; render(); await sleep(950);
+    state.loading = 'review1'; render(); await sleep(950);
     state.review1 = clone(SAMPLE.review1); state.decisions = {};
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = null; state.review2 = null; state.currentId = null;
@@ -1793,13 +1646,13 @@
     if (!silent) toast('✨ 샘플 1차 검토 완료 — 지적 ' + state.review1.issues.length + '건');
   }
   async function runSampleGenerate(silent) {
-    state.loading = 'generate'; state.apiError = null; render(); await sleep(850);
+    state.loading = 'generate'; render(); await sleep(850);
     state.note = clone(SAMPLE.note); state.review2 = null; state.currentId = null;
     state.loading = null; state.maxStep = Math.max(state.maxStep, 6); render();
     if (!silent) toast('✨ 샘플 노트 완성!');
   }
   async function runSampleReview2(silent) {
-    state.loading = 'review2'; state.apiError = null; render(); await sleep(950);
+    state.loading = 'review2'; render(); await sleep(950);
     state.review2 = clone(SAMPLE.review2); state.currentId = null; state.review2Undo = null;
     state.review2.autoFixes.forEach(function (f) { f.applied = true; f.sample = true; });
     state.review2.patchStats = { total: state.review2.autoFixes.length, applied: state.review2.autoFixes.length, failed: 0, sample: true };
@@ -1814,7 +1667,7 @@
     state.note = clone(SAMPLE.note); state.review2 = clone(SAMPLE.review2);
     state.review2.autoFixes.forEach(function (f) { f.applied = true; f.sample = true; });
     state.review2.patchStats = { total: state.review2.autoFixes.length, applied: state.review2.autoFixes.length, failed: 0, sample: true };
-    state.sample = true; state.loading = null; state.apiError = null; state.currentId = null; state.autoPlaying = false; state.review2Undo = null;
+    state.sample = true; state.loading = null; state.currentId = null; state.autoPlaying = false; state.review2Undo = null;
     state.maxStep = 7; enterStep7();
   }
 
@@ -2023,8 +1876,7 @@
     state.decisions = it.decisions ? clone(it.decisions) : {};
     state.design = isDesign(it.design) ? it.design : 'goodnote';
     state.grade = normGrade(it.grade, state.grade); state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
-    state.conceptText = it.conceptText || state.conceptText; state.sample = false; state.currentId = it.id; state.maxStep = 7; state.apiError = null; state.loading = null;
-    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
+    state.conceptText = it.conceptText || state.conceptText; state.sample = false; state.currentId = it.id; state.maxStep = 7; state.loading = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     closeLibrary(); savePrefs(); goStep(7);
     toast('🗂 보관함에서 노트를 열었어요');
   }
@@ -2035,7 +1887,7 @@
   function applyOneShot() {
     var el = $('#errOneShot'); clearJsonError(el);
     var parsed = tryParseJson($('#pasteOneShot').value);
-    if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
+    if (!parsed.ok) return showParseFailure(el, parsed, 'pasteOneShot');
     var val = parsed.value || {};
     var r1Src = val.review1 || (val.issues ? val : null) || {};
     var r1 = normalizeReview1(r1Src);
@@ -2055,8 +1907,7 @@
     state.sample = false; state.review1 = r1.value; state.decisions = {};
     state.confirmCopy = null;
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = noteVal; state.review2 = r2; state.currentId = null; state.apiError = null; state.review2Undo = null;
-    state.longState = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
+    state.note = noteVal; state.review2 = r2; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
     state.maxStep = Math.max(state.maxStep, r2 ? 7 : 6);
     render();
     var c = NoteRender.countNote(state.note);
@@ -2065,10 +1916,10 @@
   function applyReview1() {
     var el = $('#errR1'); clearJsonError(el);
     var parsed = tryParseJson($('#pasteR1').value);
-    if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
+    if (!parsed.ok) return showParseFailure(el, parsed, 'pasteR1');
     var r1 = normalizeReview1(parsed.value);
     if (!r1.ok) return showJsonError(el, { message: r1.error });
-    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    state.sample = false; state.confirmCopy = null;
     var sp = conceptSplit();
     if (sp.split && state.mode === 'copy') {
       var partNo = state.copyPart || 1;
@@ -2102,8 +1953,7 @@
     }
     state.review1 = r1.value; state.decisions = {};
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = null; state.review2 = null; state.currentId = null;
-    state.longState = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1; state.review2Undo = null;
+    state.note = null; state.review2 = null; state.currentId = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1; state.review2Undo = null;
     state.maxStep = Math.max(state.maxStep, 4);
     render();
     toast('✅ 1차 검토 결과를 적용했어요 — 지적 ' + state.review1.issues.length + '건');
@@ -2111,10 +1961,10 @@
   function applyNote() {
     var el = $('#errNote'); clearJsonError(el);
     var parsed = tryParseJson($('#pasteNote').value);
-    if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
+    if (!parsed.ok) return showParseFailure(el, parsed, 'pasteNote');
     var nn = normalizeNote(parsed.value);
     if (!nn.ok) return showJsonError(el, { message: nn.error });
-    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    state.sample = false; state.confirmCopy = null;
     var sp = conceptSplit();
     var wholeChk = $('#pasteWholeNote');
     var asWhole = !sp.split || state.mode !== 'copy' || !!(wholeChk && wholeChk.checked);
@@ -2139,8 +1989,7 @@
       toast('✅ ' + sp.count + '파트 병합 완료 — ' + cM.sections + '파트 · ' + cM.blocks + '블록');
       return;
     }
-    state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null;
-    state.longState = null; state.copyPartNotes = {}; state.copyPart = 1;
+    state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyPart = 1;
     state.maxStep = Math.max(state.maxStep, 6);
     render();
     var c = NoteRender.countNote(state.note);
@@ -2149,10 +1998,10 @@
   function applyReview2() {
     var el = $('#errR2'); clearJsonError(el);
     var parsed = tryParseJson($('#pasteR2').value);
-    if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
+    if (!parsed.ok) return showParseFailure(el, parsed, 'pasteR2');
     var n2 = normalizeReview2(parsed.value);
     if (!n2.ok) return showJsonError(el, { message: n2.error });
-    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    state.sample = false; state.confirmCopy = null;
     commitReview2(n2.value);
     render();
     var ps = state.review2.patchStats || { applied: 0, total: 0, failed: 0 };
@@ -2161,42 +2010,10 @@
   }
 
   /* ============================================================
-     사진 압축
-     ============================================================ */
-  function compressImage(file) {
-    return new Promise(function (resolve, reject) {
-      var url = URL.createObjectURL(file);
-      var img = new Image();
-      img.onload = function () {
-        try {
-          var MAX = 1400;
-          var w = img.naturalWidth || 1000, h = img.naturalHeight || 1000;
-          var sc = Math.min(1, MAX / Math.max(w, h));
-          w = Math.max(1, Math.round(w * sc)); h = Math.max(1, Math.round(h * sc));
-          var cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-          var ctx = cv.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, w, h); ctx.drawImage(img, 0, 0, w, h);
-          var dataUrl = cv.toDataURL('image/jpeg', 0.82);
-          URL.revokeObjectURL(url);
-          resolve({ id: 'ph_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6), name: file.name || '사진.jpg', mime: 'image/jpeg', data: dataUrl.split(',')[1], preview: dataUrl });
-        } catch (e) { URL.revokeObjectURL(url); reject(e); }
-      };
-      img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('decode')); };
-      img.src = url;
-    });
-  }
-
-  /* ============================================================
      이벤트 연결
      ============================================================ */
   function bindEvents() {
-    /* 모드 · 보관함 */
-    $('#modeSwitch').addEventListener('click', function (e) {
-      var b = e.target.closest('.mode-btn'); if (!b) return;
-      var mode = b.dataset.mode;
-      if (state.mode === mode) return;
-      state.mode = mode; state.apiError = null; state.confirmCopy = null; state.inspectOpen = {}; savePrefs(); render();
-      toast(mode === 'auto' ? '⚡ 자동 AI 모드 — Vercel + Gemini로 3·5·6단계를 자동 실행해요' : '📋 복붙 AI 모드(0원) — 프롬프트를 복사해 최상급 AI에 붙여넣어요');
-    });
+    /* 보관함 · 사용법 */
     $('#libBtn').addEventListener('click', openLibrary);
     $('#libClose').addEventListener('click', closeLibrary);
     $('#libExportBtn').addEventListener('click', exportLibraryBackup);
@@ -2254,30 +2071,11 @@
       state.trapPick[t.dataset.trapPick] = t.checked;
       renderTrapAndLong();
     });
-    $('#photoInput').addEventListener('change', function (e) {
-      var files = Array.prototype.slice.call(e.target.files || []); e.target.value = '';
-      (async function () {
-        for (var i = 0; i < files.length; i++) {
-          var f = files[i];
-          if (state.photos.length >= 4) { toast('사진은 최대 4장까지 올릴 수 있어요'); break; }
-          if (!/^image\//.test(f.type)) continue;
-          if (f.size > 25 * 1024 * 1024) { toast('20MB가 넘는 사진은 줄여서 올려 주세요: ' + f.name); continue; }
-          try { state.photos.push(await compressImage(f)); }
-          catch (err) { toast('사진을 읽지 못했어요: ' + (f.name || '')); }
-        }
-        onConceptEdited(); renderPhotos();
-      })();
-    });
-    $('#photoList').addEventListener('click', function (e) {
-      var b = e.target.closest('[data-photo-remove]'); if (!b) return;
-      state.photos = state.photos.filter(function (p) { return p.id !== b.dataset.photoRemove; });
-      renderPhotos();
-    });
     $('#sampleBtn').addEventListener('click', startSample);
     $('#sampleOffBtn').addEventListener('click', exitSample);
     $('#samplePlayBtn').addEventListener('click', playSampleAll);
     $('#toStep2').addEventListener('click', function () {
-      if (!state.conceptText.trim() && !state.photos.length) { toast('영어 개념을 붙여넣거나 .txt·사진으로 올려 주세요'); $('#conceptInput').focus(); return; }
+      if (!state.conceptText.trim()) { toast('영어 개념을 붙여넣거나 .txt 파일로 올려 주세요 · 사진은 ChatGPT/Claude에서 먼저 텍스트로 바꿔요'); $('#conceptInput').focus(); return; }
       state.maxStep = Math.max(state.maxStep, 2); goStep(2);
     });
 
@@ -2294,7 +2092,6 @@
     $('#toStep3').addEventListener('click', function () { state.maxStep = Math.max(state.maxStep, 3); goStep(3); });
 
     /* STEP 3 */
-    $('#s3RunBtn').addEventListener('click', runAutoReview1);
     $('#copyTabOne').addEventListener('click', function () { state.copyTab = 'one'; state.confirmCopy = null; renderStep3(); });
     $('#copyTabStep').addEventListener('click', function () { state.copyTab = 'step'; state.confirmCopy = null; renderStep3(); });
     $('#applyOneShot').addEventListener('click', applyOneShot);
@@ -2322,13 +2119,11 @@
     $('#toStep5').addEventListener('click', function () { if (!state.review1) return; state.maxStep = Math.max(state.maxStep, 5); goStep(5); });
 
     /* STEP 5 */
-    $('#s5RunBtn').addEventListener('click', runAutoGenerate);
     $('#applyNote').addEventListener('click', applyNote);
     $('#backTo4').addEventListener('click', function () { goStep(4); });
     $('#toStep6').addEventListener('click', function () { if (!state.note) return; state.maxStep = Math.max(state.maxStep, 6); goStep(6); });
 
     /* STEP 6 */
-    $('#s6RunBtn').addEventListener('click', runAutoReview2);
     $('#applyR2').addEventListener('click', applyReview2);
     $('#backTo5').addEventListener('click', function () { goStep(5); });
     $('#toStep7').addEventListener('click', function () { if (!state.note) return; enterStep7(); });
@@ -2365,6 +2160,12 @@
       }
       var ppBtn = e.target.closest('[data-copy-part]');
       if (ppBtn) { state.copyPart = +ppBtn.dataset.copyPart || 1; state.confirmCopy = null; render(); return; }
+      var coBtn = e.target.closest('[data-copy-open]');
+      if (coBtn) { var co = String(coBtn.dataset.copyOpen || '').split('|'); handleCopyOpen(co[0], co[1]); return; }
+      var clipBtn = e.target.closest('[data-clip-paste]');
+      if (clipBtn) { handleClipPaste(clipBtn); return; }
+      var contBtn = e.target.closest('[data-continue-copy]');
+      if (contBtn) { handleContinueCopy(contBtn.getAttribute('data-continue-copy')); return; }
       var cpBtn = e.target.closest('[data-copy]');
       if (cpBtn) { handleCopyClick(cpBtn.dataset.copy); return; }
       var insBtn = e.target.closest('[data-pc-inspect]');
@@ -2380,10 +2181,8 @@
       var a = e.target.closest('[data-action]');
       if (a) {
         var act = a.dataset.action;
-        if (act === 'switch-copy') { state.apiError = null; state.mode = 'copy'; savePrefs(); render(); toast('📋 복붙 AI 모드로 전환했어요 — 프롬프트를 복사해 최상급 AI에 붙여넣어요'); }
-        else if (act === 'use-sample') { runSampleToEnd(); toast('✨ 샘플 결과로 완성 화면을 열었어요'); }
+        if (act === 'use-sample') { runSampleToEnd(); toast('✨ 샘플 결과로 완성 화면을 열었어요'); }
         else if (act === 'undo-review2') { undoReview2Patches(); }
-        else if (act === 'retry') { var s = a.dataset.step; if (s === 'review1') runAutoReview1(); else if (s === 'generate') runAutoGenerate(); else if (s === 'review2') runAutoReview2(); }
         return;
       }
       var lo = e.target.closest('[data-lib-open]');
@@ -2414,14 +2213,12 @@
   }
 
   function resetAll() {
-    state.step = 1; state.maxStep = 1; state.sample = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
-    state.apiError = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
-    state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
-    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
+    state.step = 1; state.maxStep = 1; state.sample = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {}; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.trapFindings = []; state.trapPick = {};
-    state.unit = ''; state.conceptText = ''; state.photos = [];
+    state.unit = ''; state.conceptText = '';
     $('#unitInput').value = ''; $('#conceptInput').value = ''; $('#txtName').textContent = '';
-    updateCount(); renderPhotos(); render(); window.scrollTo(0, 0);
+    updateCount(); renderTrapAndLong(); render(); window.scrollTo(0, 0);
     toast('✨ 새 노트를 시작할게요 — 보관함에 저장한 노트는 그대로 있어요');
   }
 
@@ -2450,7 +2247,9 @@
       buildSheet: NoteRender.buildSheet, inspectPrompt: inspectPrompt, precopyStatus: precopyStatus,
       buildReview1Prompt: buildReview1Prompt, buildGeneratePrompt: buildGeneratePrompt, buildReview2Prompt: buildReview2Prompt, buildOneShotPrompt: buildOneShotPrompt,
       conceptSplit: conceptSplit, activeCopyPart: activeCopyPart, trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
-      commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, longProgressHtml: longProgressHtml, renderTrapAndLong: renderTrapAndLong,
+      commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
+      recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
+      showParseFailure: showParseFailure, aiTargetUrl_ai: function (k) { return AI ? AI.aiTargetUrl(k) : ''; },
       applyReview2Result: function (raw) { var n = normalizeReview2(raw); if (!n.ok) return n; commitReview2(n.value); render(); return { ok: true, patchStats: state.review2.patchStats }; },
       exportLibraryBackup: exportLibraryBackup, importLibraryBackupText: importLibraryBackupText
     }
