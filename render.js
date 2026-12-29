@@ -180,7 +180,7 @@
       '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
       '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
       (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
-        '<ol class="cf-list">' +
+        '<ol class="cf-list' + (fixes.length === 6 ? ' cf-six' : '') + '">' +
         fixes.map(function (f, i) {
           return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
             (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
@@ -314,7 +314,7 @@
           '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
           '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
         (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
-          '<ol class="cf-list">' + fixes.map(function (f, i) {
+          '<ol class="cf-list' + (fixes.length === 6 ? ' cf-six' : '') + '">' + fixes.map(function (f, i) {
             return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
               (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
           }).join('') + '</ol></div>' : '') +
@@ -452,6 +452,7 @@
     ".sheet .cf-tile strong{font-size:11.5px;font-weight:800;letter-spacing:.2px}",
     ".sheet .cf-tile span{font-size:8.6px;font-weight:600;color:rgba(255,255,255,.72)}",
     ".sheet .cf-list{flex:1;display:grid;grid-template-columns:repeat(auto-fit,minmax(118px,1fr));gap:5px;list-style:none}",
+    ".sheet .cf-list.cf-six{grid-template-columns:repeat(3,minmax(0,1fr))}",
     ".sheet .cf-list li{position:relative;display:flex;align-items:center;gap:6px;padding:4px 8px;border-radius:8px;background:var(--tint);min-width:0}",
     ".sheet .cf-num{flex:none;width:15px;height:15px;border-radius:50%;display:flex;align-items:center;justify-content:center;background:var(--ac2);color:#fff;font:800 8.5px \"Noto Sans KR\",sans-serif}",
     ".sheet .cf-body{display:flex;flex-direction:column;gap:1px;min-width:0;text-align:left;align-items:flex-start}",
@@ -1712,6 +1713,21 @@
     ".sheet.design-cornell .cn-row,.sheet.design-cornell .cn-part{break-inside:avoid;page-break-inside:avoid}",
     ".sheet.design-cornell .cn-part{break-after:avoid;page-break-after:avoid}",
     ".sheet.design-cornell .cn-summary,.sheet.design-cornell .cn-summary li{break-inside:avoid;page-break-inside:avoid}",
+    "/* 세이지 어법 끝 정리: 인쇄 2쪽 안착 · 고아 체크리스트 방지 — 여백·블록 간격 미세 축소(글자 크기 유지) */",
+    ".sheet.design-sage_grammar{padding:0 9mm 5mm}",
+    ".sheet.design-sage_grammar .note-cover{padding:4.5mm 9mm 4mm;margin:0 -9mm 7px}",
+    ".sheet.design-sage_grammar .note-sections{column-gap:8mm;padding-top:2px}",
+    ".sheet.design-sage_grammar .note-section{margin:0 0 7px}",
+    ".sheet.design-sage_grammar .part-band{padding-bottom:2px;margin-bottom:3px}",
+    ".sheet.design-sage_grammar .blk{margin-top:4px}",
+    ".sheet.design-sage_grammar .check-box{padding:2.5px 2px;margin-top:2px}",
+    ".sheet.design-sage_grammar .note-final{margin-top:6px;padding-top:4px}",
+    ".sheet.design-sage_grammar .note-final .blk{margin-top:4px}",
+    ".sheet.design-sage_grammar .ox-box{padding:3px 10px;margin-top:4px}",
+    ".sheet.design-sage_grammar .ox-list li{padding:1px 0}",
+    ".sheet.design-sage_grammar .fix-box{padding:3px 9px;margin-top:4px}",
+    ".sheet.design-sage_grammar .fix-list{margin-top:2px}",
+    ".sheet.design-sage_grammar .note-foot{margin-top:4px;padding-top:2px}",
     "}"
   ].join('\n');
 

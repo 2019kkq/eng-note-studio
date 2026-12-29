@@ -1,7 +1,7 @@
 /* ============================================================
-   trap_check.js — AI 부르기 전 단골 어법 함정 사전 체크 (고등 전 범위 · 69개 패턴)
+   trap_check.js — AI 부르기 전 단골 어법 함정 사전 체크 (고등 전 범위 · 70개 패턴)
    · 브라우저 안 순수 JS 규칙(정규식 + 간단한 수일치 판별). AI/네트워크 호출 없음.
-   · 수능 어법 29번 · 고등 내신 서술형/객관식 최빈출 함정 69종을 규칙으로 점검한다.
+   · 수능 어법 29번 · 고등 내신 서술형/객관식 최빈출 함정 70종을 규칙으로 점검한다.
    · 결과는 "오탐 가능성이 있는 의심/확인 포인트"로만 안내한다.
    · window.TrapCheck.checkConcept(text) → { findings, count, length }
    ============================================================ */
@@ -230,7 +230,20 @@
       id: 'the_number_of', category: '수일치', max: 2,
       title: 'the number of + 복수명사 → 단수동사',
       re: /\bthe\s+number\s+of\b[^.!?\n]{0,40}\b(are|were|have)\b/gi,
-      advice: 'the number of(~의 수)는 단수 취급(is/was/has). a number of(~한 수의)는 복수 취급(are/were).'
+      advice: 'the number of(~의 수)는 단수 취급(is/was/has). a number of(~한 수의)는 복수 취급(are/were).',
+      /* 관계사절(who/that/which)이 끼면 아래 the_number_of_distant 규칙이 원거리 수일치로 잡는다 */
+      accept: function (m) { return !/\b(who|which|that)\b/i.test(m[0]); }
+    },
+    {
+      id: 'the_number_of_distant', category: '수일치', max: 2,
+      title: 'the number of + 복수명사 + 관계사절 → 단수동사 (원거리 수일치)',
+      re: /\bthe\s+number\s+of\s+([A-Za-z]+)\s+(who|that|which)\s+((?:(?!\b(?:is|am|are|was|were|has|have|had|do|does|did)\b)[^.!?\n]){1,90}?)\s+(are|were|have|do)\b/gi,
+      advice: 'the number of(~의 수)의 진짜 주어는 number이므로 관계사절(who/that/which ...)이 중간에 끼어도 동사는 단수(is/was/has)를 써요. 예) The number of students who joined the club is growing fast. (are X)',
+      accept: function (m) {
+        var noun = String(m[1] || '').toLowerCase();
+        if (!looksPlural(noun) && !PLURAL_WORDS[noun] && noun !== 'data' && noun !== 'police') return false;
+        return true;
+      }
     },
     {
       id: 'a_number_of', category: '수일치', max: 2,
