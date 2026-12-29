@@ -1,5 +1,5 @@
 /* ============================================================
-   render.js — 노트 JSON(NoteDoc)을 7가지 디자인(A4) HTML로 렌더링
+   render.js — 노트 JSON(NoteDoc)을 8가지 디자인(A4) HTML로 렌더링
    - window.NoteRender.buildSheet(doc, design) → .sheet HTML 문자열
    - 모든 디자인이 같은 NoteDoc을 공유하므로 재생성 없이 즉시 전환 가능
    - NOTE_CSS는 HTML 내보내기(export)에도 그대로 포함됩니다.
@@ -9,10 +9,11 @@
 
   var TONES = ['sky', 'mint', 'rose', 'lavender', 'amber', 'plain'];
   var CIRC = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩'];
-  var DESIGN_ORDER = ['goodnote', 'textbook', 'cheat', 'infographic', 'sage_grammar', 'core_point', 'flowchart'];
+  var DESIGN_ORDER = ['goodnote', 'textbook', 'cheat', 'infographic', 'sage_grammar', 'core_point', 'flowchart', 'cornell'];
   var DESIGN_NAMES = {
     goodnote: '굿노트 모눈종이', textbook: '깔끔 교과서 요약', cheat: '시험 직전 치트시트',
-    infographic: '딥그린 인포그래픽', sage_grammar: '세이지 어법 끝 정리', core_point: 'CORE POINT 2단', flowchart: '플로우차트 손필기'
+    infographic: '딥그린 인포그래픽', sage_grammar: '세이지 어법 끝 정리', core_point: 'CORE POINT 2단', flowchart: '플로우차트 손필기',
+    cornell: '코넬 복습 노트'
   };
   function normDesign(d) { return DESIGN_NAMES[d] ? d : 'goodnote'; }
 
@@ -240,9 +241,158 @@
       '<span>' + fmtText(m.source || '') + '</span></footer>';
   }
 
+  /* ---------------- ⑧ CORNELL — 코넬 복습 노트 (상단 헤더 + 좌측 큐 / 우측 필기 + 하단 SUMMARY) ---------------- */
+  var CORNELL_TYPE_LABEL = {
+    formula: '공식', bullets: '개념 정리', cards: '핵심 카드', table: '비교표', flow: '흐름 순서',
+    transform: '예문 변형', example: '예문', tree: '판별 도식', check: '스스로 확인', callout: '한 줄 팁'
+  };
+  function cnNo(n) { return n < 10 ? '0' + n : String(n); }
+
+  /* 왼쪽 큐(Cue) 열 — badge·tag·핵심 title·formula 요지 (오른쪽을 가리고 떠올리는 복습용) */
+  function cornellCue(b, idx) {
+    var title = b.title || (b.type === 'callout' ? b.label : '') || '';
+    var typeLabel = CORNELL_TYPE_LABEL[b.type] || '개념';
+    var out = '<div class="cn-cue-top"><span class="cn-cue-no">CUE ' + cnNo(idx) + '</span>' + badge(b.badge) + '</div>';
+    if (title) out += '<div class="cn-cue-title">' + fmtText(title) + '</div>';
+    else out += '<div class="cn-cue-title cn-cue-typeonly">' + typeLabel + '</div>';
+    if (b.tag) out += '<div class="cn-cue-tag">' + escHtml(b.tag) + '</div>';
+    if (b.type === 'formula' && b.formula) out += '<div class="cn-cue-gist">' + fmtText(b.formula) + '</div>';
+    else if (b.type === 'tree' && b.question) out += '<div class="cn-cue-gist cn-cue-q">Q. ' + fmtText(b.question) + '</div>';
+    else if (b.type === 'check' && (b.items || []).length) out += '<div class="cn-cue-sub">문답 ' + (b.items || []).length + '개 · 오른쪽을 가리고 답해 보세요</div>';
+    return out;
+  }
+
+  /* 한 블록 = 큐 열 + 필기 열. 본문은 renderBlock을 그대로 재사용하되 제목·태그·배지는 큐로 옮긴다. */
+  function renderCornellBlock(b, idx) {
+    if (!b || typeof b !== 'object') return '';
+    var t = tone(b.tone);
+    var copy = {};
+    for (var k in b) { if (Object.prototype.hasOwnProperty.call(b, k)) copy[k] = b[k]; }
+    copy.title = ''; copy.tag = ''; copy.badge = '';
+    if (b.type === 'callout') copy.label = '';
+    return '<div class="cn-row cn-' + escHtml(b.type || 'note') + ' tone-' + t + '">' +
+      '<aside class="cn-cue">' + cornellCue(b, idx) + '</aside>' +
+      '<div class="cn-note cn-body">' + renderBlock(copy) + '</div></div>';
+  }
+
+  function renderCornellCover(doc) {
+    var m = doc.meta || {};
+    var fixes = (doc.corrections || []).filter(function (f) { return f && (f.label || f.sub); });
+    var sections = doc.sections || [];
+    var subject = m.subject || m.title || '학습 노트';
+    var title = m.title || subject;
+    var subtitle = m.subtitle || '';
+    var chip = m.chip || [m.grade, sections.length ? sections.length + '파트' : ''].filter(Boolean).join(' · ');
+    return '<header class="note-cover cn-head">' +
+      '<div class="cn-head-grid">' +
+        '<div class="cn-head-main">' +
+          '<div class="cn-head-meta">' +
+            '<span class="cn-chip cn-chip-subject"><b>SUBJECT</b>' + fmtText(subject) + (subtitle ? ' · ' + fmtText(subtitle) : '') + '</span>' +
+            (m.unit ? '<span class="cn-chip cn-chip-unit"><b>UNIT</b>' + fmtText(m.unit) + '</span>' : '') +
+          '</div>' +
+          '<div class="cn-title-row"><h1 class="cov-title">' + fmtText(title) + '</h1>' +
+            (subtitle ? '<span class="cov-sub">' + fmtText(subtitle) + '</span>' : '') + '</div>' +
+          '<div class="cn-head-sub">' +
+            (chip ? '<span class="cn-grade">' + fmtText(chip) + '</span>' : '') +
+            '<span class="cn-date">DATE<i></i></span>' +
+            (m.source ? '<span class="cn-source">' + fmtText(m.source) + '</span>' : '') +
+          '</div>' +
+          (m.tagline ? '<p class="cn-tagline">' + fmtText(m.tagline) + '</p>' : '') +
+        '</div>' +
+        '<div class="cn-review">' +
+          '<div class="cn-review-head">REVIEW<span>복습 체크</span></div>' +
+          '<div class="cn-review-boxes">' +
+            '<span class="cn-rv"><span class="cn-rv-box"></span><span class="cn-rv-lbl">당일</span></span>' +
+            '<span class="cn-rv"><span class="cn-rv-box"></span><span class="cn-rv-lbl">1주 뒤</span></span>' +
+            '<span class="cn-rv"><span class="cn-rv-box"></span><span class="cn-rv-lbl">1달 뒤</span></span>' +
+          '</div>' +
+          '<div class="cn-review-note">복습한 날에 펜으로 체크하세요</div>' +
+        '</div>' +
+      '</div>' +
+      '<div class="cn-head-foot">' +
+        '<div class="note-legend"><span class="lg-label">형광펜</span>' +
+          '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
+          '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
+        (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
+          '<ol class="cf-list">' + fixes.map(function (f, i) {
+            return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
+              (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
+          }).join('') + '</ol></div>' : '') +
+      '</div>' +
+    '</header>';
+  }
+
+  function renderCornellSection(sec) {
+    var s = sec || {};
+    var acc = TONES.indexOf(s.accent) >= 0 ? s.accent : 'sky';
+    return '<section class="note-section cn-section tone-' + acc + '">' +
+      '<div class="part-band cn-part">' +
+        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge">' + fmtText(s.badge || 'PART') + '</span></div>' +
+        '<div class="cn-note cn-part-note"><h2 class="pb-title">' + fmtText(s.title || '') + '</h2>' +
+          (s.titleEn ? '<span class="pb-en">' + escHtml(s.titleEn) + '</span>' : '') + '</div>' +
+      '</div>' +
+      (s.blocks || []).map(function (b, i) { return renderCornellBlock(b, i + 1); }).join('') +
+      '</section>';
+  }
+
+  function renderCornellFinal(f, doc) {
+    if (!f || typeof f !== 'object') return '';
+    doc = doc || {};
+    var ox = (f.ox || []).filter(function (o) { return o && o.statement; });
+    var list = (f.checklist || []).filter(Boolean);
+    var rows = (f.cheatRows || []).filter(function (r) { return r && (r.key || r.value); });
+    var fixes = (doc.corrections || []).filter(function (c) { return c && (c.label || c.sub); });
+    var out = '<section class="note-final cn-final tone-amber">' +
+      '<div class="part-band final-band cn-part">' +
+        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge">' + fmtText(f.badge || 'FINAL') + '</span></div>' +
+        '<div class="cn-note cn-part-note"><h2 class="pb-title">' + fmtText(f.title || '시험 직전 10초 점검') + '</h2>' +
+          (f.titleEn ? '<span class="pb-en">' + escHtml(f.titleEn) + '</span>' : '') + '</div>' +
+      '</div>';
+    /* 하단 요약 박스 — final.cheatRows 우선, 없으면 핵심 수정 → 체크리스트 순으로 간단 정리 */
+    var sumItems = rows.length ? rows.map(function (r) { return { key: r.key || '', val: r.value || '' }; })
+      : (fixes.length ? fixes.map(function (c) { return { key: c.label || '', val: c.sub || '' }; })
+        : list.map(function (c) { return { key: '', val: c }; }));
+    if (sumItems.length) {
+      out += '<div class="cn-summary"><div class="cn-summary-head">' +
+        '<span class="cn-summary-label">SUMMARY</span><span class="cn-summary-dot">·</span><span class="cn-summary-title">핵심 요약</span>' +
+        '<span class="cn-summary-hint">' + (rows.length ? '한 줄씩 떠올려 보세요' : (fixes.length ? '핵심 수정 모음' : '마지막 체크')) + '</span></div>' +
+        '<ol class="cn-sum-list">' + sumItems.map(function (it) {
+          return '<li>' + (it.key ? '<span class="cn-sum-key">' + fmtText(it.key) + '</span>' : '') +
+            '<span class="cn-sum-val">' + fmtText(it.val) + '</span></li>';
+        }).join('') + '</ol></div>';
+    }
+    if (ox.length) {
+      out += '<div class="ox-box"><div class="ox-title">' + fmtText(f.oxTitle || ('빈출 함정 OX ' + ox.length + ' — 스스로 확인')) +
+        '<span class="ox-hint">맞으면 O · 틀리면 X</span></div><ol class="ox-list">' +
+        ox.map(function (o, i) {
+          var ans = String(o.answer || '').trim().toUpperCase() === 'O' ? 'o' : 'x';
+          return '<li><span class="ox-check"></span><span class="ox-num">' + (i + 1) + '.</span>' +
+            '<span class="ox-main"><span class="ox-stmt">' + fmtText(o.statement) + '</span>' +
+            (o.explain ? '<span class="ox-ex">→ ' + fmtText(o.explain) + '</span>' : '') + '</span>' +
+            '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span></li>';
+        }).join('') + '</ol></div>';
+    }
+    if (list.length) {
+      out += '<div class="fix-box"><div class="fix-title">' + fmtText(f.checklistTitle || ('핵심 수정 ' + list.length + '가지 체크리스트')) +
+        (f.checklistNote ? '<span class="fix-note">' + fmtText(f.checklistNote) + '</span>' : '') + '</div>' +
+        '<ul class="fix-list">' + list.map(function (c) {
+          return '<li><span class="fx-check"></span><span>' + fmtText(c) + '</span></li>';
+        }).join('') + '</ul></div>';
+    }
+    return out + '</section>';
+  }
+
+  function renderCornell(doc) {
+    doc = doc || {};
+    return renderCornellCover(doc) +
+      '<div class="note-sections">' + (doc.sections || []).map(renderCornellSection).join('') + '</div>' +
+      renderCornellFinal(doc.final, doc) + renderFoot(doc);
+  }
+
   function renderNoteInner(doc, design) {
     doc = doc || {};
     var d = normDesign(design);
+    if (d === 'cornell') return renderCornell(doc);
     return renderCover(doc, d) +
       '<div class="note-sections">' + (doc.sections || []).map(function (s) { return renderSection(s, d); }).join('') + '</div>' +
       renderFinal(doc.final, d) + renderFoot(doc);
@@ -267,7 +417,7 @@
     return { sections: sections, blocks: blocks, checks: checks, ox: ox };
   }
 
-  /* ---------------- NOTE_CSS (7종 디자인 + 인쇄 최적화) ---------------- */
+  /* ---------------- NOTE_CSS (8종 디자인 + 인쇄 최적화) ---------------- */
   var NOTE_CSS = [
     /* base */
     '.sheet{width:210mm;min-height:297mm;box-sizing:border-box;position:relative;margin:0 auto;padding:13mm 12mm 11mm;overflow-wrap:break-word;word-break:keep-all;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}',
@@ -1360,6 +1510,209 @@
     '.design-flowchart .fx-check{flex:none;width:9.5px;height:9.5px;border:1.3px solid #1f2937;border-radius:2px;margin-top:2.5px;background:#fff}',
     '.design-flowchart .note-foot{display:flex;justify-content:space-between;gap:10px;margin-top:10px;border-top:1.5px solid #1f2937;padding-top:3px;font:700 8.2px "Noto Sans KR",sans-serif;color:#4b5563}',
 
+    '/* ============ ⑧ CORNELL — 코넬 복습 노트 (큐 · 필기 · 요약) ============ */',
+    '.sheet.design-cornell{--ink:#24324a;--ink-soft:#5c6d86;--faint:#8a99ad;--hl:#ffe680;--hl-warn:#ffd0d8;--hl-ok:#c4ecd4;--cn-blue:#2f5d9e;--cn-blue2:#3f74bd;--cn-cue:#f3f7ff;--cn-line:#cfdcee;--cn-red:#d96b6b;--cn-deep:#1f3f72;background-color:#fff;background-image:radial-gradient(rgba(88,124,174,.15) 1px,transparent 1.1px);background-size:14px 14px;color:#24324a;font-family:"Noto Sans KR",sans-serif;font-size:10.6px;line-height:1.52;padding:9mm 10mm 9mm}',
+    '.design-cornell .tone-sky{--ac:#3f86bb;--ac2:#4e8fbf;--tint:#eaf4fc;--tint2:#c2ddf2;--deep:#2c6b9c}',
+    '.design-cornell .tone-mint{--ac:#2f9066;--ac2:#3f9a6e;--tint:#e4f5ec;--tint2:#b9e2cd;--deep:#1f6e4b}',
+    '.design-cornell .tone-rose{--ac:#c05a70;--ac2:#c96b7c;--tint:#fce8ec;--tint2:#f3c1cb;--deep:#9c3a50}',
+    '.design-cornell .tone-lavender{--ac:#6a55a8;--ac2:#7763b0;--tint:#eeeaf9;--tint2:#d0c5ec;--deep:#53418c}',
+    '.design-cornell .tone-amber{--ac:#b98522;--ac2:#c8952f;--tint:#fff4d6;--tint2:#f2d998;--deep:#8a6112}',
+    '.design-cornell .tone-plain{--ac:#8ea2ba;--ac2:#9fb3c9;--tint:#f4f7fb;--tint2:#d3deeb;--deep:#56677d}',
+    '.design-cornell mark.hl{background:var(--hl);color:#24324a;border-radius:2px;padding:0 2px}',
+    '.design-cornell mark.hl-warn{background:var(--hl-warn);color:#a33548}',
+    '.design-cornell mark.hl-ok{background:var(--hl-ok);color:#1d6b4f}',
+    '.design-cornell .bdg{border-radius:4px;font-size:7.8px;padding:1px 5px;margin-left:4px;background:#7c8ca3}',
+    '.design-cornell .bdg[data-badge="수정"]{background:#d0697d}',
+    '.design-cornell .bdg[data-badge="추가"]{background:#3f9a6e}',
+    '.design-cornell .bdg[data-badge="예외"],.design-cornell .bdg[data-badge="함정"]{background:#c8952f}',
+    /* 상단 헤더 바 — 과목·단원·날짜 + 우측 복습 체크 3칸 */
+    '.design-cornell .cn-head{background:#fff;border:1.6px solid #b9cbe4;border-top:5px solid #2f5d9e;border-radius:9px;overflow:hidden}',
+    '.design-cornell .cn-head-grid{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch}',
+    '.design-cornell .cn-head-main{padding:8px 12px 7px;min-width:0}',
+    '.design-cornell .cn-head-meta{display:flex;flex-wrap:wrap;align-items:center;gap:2px 10px;margin-bottom:2px}',
+    '.design-cornell .cn-chip{font:600 8.8px "Noto Sans KR",sans-serif;color:#3b5478;line-height:1.45}',
+    '.design-cornell .cn-chip b{display:inline-block;background:#2f5d9e;color:#fff;font:800 7.2px "Noto Sans KR",sans-serif;letter-spacing:.6px;padding:1.5px 5px;border-radius:3px;margin-right:4px;vertical-align:1px}',
+    '.design-cornell .cn-title-row{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}',
+    '.design-cornell .cov-title{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:29px;font-weight:400;color:#1f3f72;line-height:1.14;letter-spacing:-.2px}',
+    '.design-cornell .cov-sub{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:16px;color:#d96b6b;line-height:1.2}',
+    '.design-cornell .cn-head-sub{display:flex;align-items:center;flex-wrap:wrap;gap:3px 10px;margin-top:3px;font:600 8.8px "Noto Sans KR",sans-serif;color:#5c6d86}',
+    '.design-cornell .cn-grade{background:#eaf2ff;border:1px solid #b9cbe4;color:#2f5d9e;border-radius:999px;padding:1px 8px;font-weight:700}',
+    '.design-cornell .cn-date{display:inline-flex;align-items:center;gap:5px;color:#5c6d86;font-weight:700}',
+    '.design-cornell .cn-date i{display:inline-block;width:72px;height:11px;border-bottom:1.3px solid #8ea4c4}',
+    '.design-cornell .cn-source{color:#7c8ba1;font-weight:500}',
+    '.design-cornell .cn-tagline{margin-top:3px;font:500 9px "Noto Sans KR",sans-serif;color:#5c6d86}',
+    '.design-cornell .cn-review{border-left:1.6px solid #b9cbe4;background:#eef5ff;padding:8px 11px;display:flex;flex-direction:column;justify-content:center;gap:5px;min-width:212px}',
+    '.design-cornell .cn-review-head{font:800 8px "Noto Sans KR",sans-serif;letter-spacing:1.1px;color:#2f5d9e}',
+    '.design-cornell .cn-review-head span{letter-spacing:0;margin-left:4px;color:#5c6d86;font-weight:700}',
+    '.design-cornell .cn-review-boxes{display:flex;gap:5px}',
+    '.design-cornell .cn-rv{display:flex;align-items:center;gap:4px;background:#fff;border:1.4px solid #b4c7e2;border-radius:5px;padding:5px 6px;flex:1 1 0;white-space:nowrap;font:700 8.8px "Noto Sans KR",sans-serif;color:#24324a}',
+    '.design-cornell .cn-rv-box{display:inline-block;width:11px;height:11px;border:1.6px solid #2f5d9e;border-radius:2px;background:#fff;flex:none}',
+    '.design-cornell .cn-rv-lbl{line-height:1}',
+    '.design-cornell .cn-review-note{font:500 7.8px "Noto Sans KR",sans-serif;color:#6a7c96}',
+    '.design-cornell .cn-head-foot{border-top:1.2px solid #d5e0ef;padding:5px 12px 6px;display:flex;align-items:center;gap:5px 12px;flex-wrap:wrap;background:#fbfdff}',
+    '.design-cornell .note-legend{display:flex;align-items:center;gap:4px;flex-wrap:wrap;font:600 8.2px "Noto Sans KR",sans-serif;color:#5c6d86}',
+    '.design-cornell .lg-label{color:#7c8ba1;margin-right:2px}',
+    '.design-cornell .lg{padding:1.5px 7px;border-radius:999px;font-weight:700;color:#3b4a62}',
+    '.design-cornell .lg-key{background:#ffe680}.design-cornell .lg-ok{background:#c4ecd4}.design-cornell .lg-warn{background:#ffd0d8}.design-cornell .lg-tip{background:#ddd6f5}',
+    '.design-cornell .cov-fixes{display:flex;align-items:center;gap:4px;flex-wrap:wrap;flex:1;min-width:0}',
+    '.design-cornell .cf-tile{display:inline-flex;align-items:baseline;gap:4px;background:#1f3f72;color:#fff;border-radius:5px;padding:2.5px 7px;white-space:nowrap}',
+    '.design-cornell .cf-tile strong{font-size:8.6px;font-weight:800}',
+    '.design-cornell .cf-tile span{font-size:7.6px;color:#cfe0f5}',
+    '.design-cornell .cf-list{display:contents;list-style:none}',
+    '.design-cornell .cf-list li{display:inline-flex;align-items:center;gap:3px;border:1.2px solid #c9d6ea;border-radius:5px;padding:1.5px 5px;background:#fff}',
+    '.design-cornell .cf-body{display:inline-flex;flex-direction:row;align-items:baseline;gap:3px}',
+    '.design-cornell .cf-num{width:12px;height:12px;border-radius:50%;background:#d96b6b;color:#fff;font:800 7.2px "Noto Sans KR",sans-serif;display:inline-flex;align-items:center;justify-content:center;flex:none}',
+    '.design-cornell .cf-label{font-size:8.4px;font-weight:800;color:#24324a}',
+    '.design-cornell .cf-sub{font-size:7.6px;font-weight:600;color:#6a7c96}',
+    /* 3단 구조 — 좌측 큐(26.5%) / 우측 필기(73.5%) + 붉은 세로 구분선 */
+    '.design-cornell .note-sections{margin-top:9px;border:1.4px solid #c3d3ea;border-radius:8px;overflow:hidden;background:#fff}',
+    '.design-cornell .note-section{margin:0}',
+    '.design-cornell .cn-part,.design-cornell .cn-row{display:grid;grid-template-columns:26.5% minmax(0,1fr);align-items:stretch}',
+    '.design-cornell .cn-row{border-top:1px solid #dbe5f2}',
+    '.design-cornell .cn-part{border-top:1.6px solid #c3d3ea}',
+    '.design-cornell .note-section:first-child .cn-part{border-top:none}',
+    '.design-cornell .cn-cue{background:#f3f7ff;border-right:3px double #d96b6b;padding:5px 9px 5px 10px;min-width:0}',
+    '.design-cornell .cn-note{padding:5px 10px 5px 11px;min-width:0}',
+    '.design-cornell .cn-part-cue{display:flex;align-items:center}',
+    '.design-cornell .cn-part-badge{display:inline-block;background:var(--ac2);color:#fff;font:800 8.4px "Noto Sans KR",sans-serif;letter-spacing:.5px;padding:2.5px 7px;border-radius:5px;white-space:nowrap}',
+    '.design-cornell .cn-part-note{background:var(--tint);display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:5px 11px}',
+    '.design-cornell .pb-title{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:16.5px;font-weight:400;color:#1f3f72;line-height:1.3}',
+    '.design-cornell .pb-en{margin-left:auto;font:700 7.2px "Noto Sans KR",sans-serif;letter-spacing:1.4px;color:#6a7c96;white-space:nowrap}',
+    '.design-cornell .cn-cue-top{display:flex;align-items:center;justify-content:space-between;gap:4px;margin-bottom:2px}',
+    '.design-cornell .cn-cue-no{font:800 7.2px "Noto Sans KR",sans-serif;letter-spacing:.7px;color:var(--ac)}',
+    '.design-cornell .cn-cue .bdg{margin-left:0}',
+    '.design-cornell .cn-cue-title{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:12.2px;font-weight:400;line-height:1.38;color:#1f3f72;word-break:keep-all}',
+    '.design-cornell .cn-cue-typeonly{color:#2f5d9e}',
+    '.design-cornell .cn-cue-tag{display:inline-block;margin-top:3px;font:700 7.6px "Noto Sans KR",sans-serif;color:#2f5d9e;background:#e5efff;border:1px solid #c3d6f0;border-radius:999px;padding:1px 6px;line-height:1.35}',
+    '.design-cornell .cn-cue-gist{margin-top:4px;padding-top:3px;border-top:1px dashed #b7c8e2;font:700 9px "Noto Sans KR",sans-serif;color:#24324a;line-height:1.42}',
+    '.design-cornell .cn-cue-gist mark.hl{background:#ffe680}',
+    '.design-cornell .cn-cue-q{color:#9c3a50}',
+    '.design-cornell .cn-cue-sub{margin-top:3px;font:600 7.8px "Noto Sans KR",sans-serif;color:#6a7c96;line-height:1.4}',
+    /* 우측 필기 열 내부 블록 (renderBlock 공통 마크업) */
+    '.design-cornell .cn-body>.blk{margin-top:0}',
+    '.design-cornell .formula-box{background:linear-gradient(90deg,var(--tint),#fbfdff);border:1.2px solid var(--tint2);border-left:4px solid var(--ac2);border-radius:7px;padding:6px 10px;text-align:left}',
+    '.design-cornell .formula-main{font-size:13.2px;font-weight:800;color:#1f3f72;line-height:1.4}',
+    '.design-cornell .formula-note{font:600 8.8px "Noto Sans KR",sans-serif;color:#5c6d86;margin-top:2px;line-height:1.44}',
+    '.design-cornell .bl-list{list-style:none;margin:0;padding:0}',
+    '.design-cornell .bl-list>li{position:relative;padding-left:12px;font-size:10.2px;line-height:1.52;margin:2px 0;color:#24324a}',
+    '.design-cornell .bl-list>li::before{content:"•";position:absolute;left:1px;top:0;color:var(--ac2);font-weight:900}',
+    '.design-cornell .bl-sub{padding-left:8px;font-size:9.4px;color:#5c6d86;line-height:1.45;margin-top:1px}',
+    '.design-cornell .bl-sub::before{content:"↳ ";color:#d96b6b;font-weight:700}',
+    '.design-cornell .card-grid{display:grid;gap:6px}',
+    '.design-cornell .card-grid.cols-2{grid-template-columns:1fr 1fr}',
+    '.design-cornell .card-grid.cols-3{grid-template-columns:repeat(3,1fr)}',
+    '.design-cornell .card-grid.has-arrow{gap:0 16px}',
+    '.design-cornell .mini-card{position:relative;background:var(--tint);border:1.2px solid var(--tint2);border-left:4px solid var(--ac2);border-radius:7px;padding:5px 7px 5px 8px;overflow:hidden}',
+    '.design-cornell .card-grid.has-arrow .mini-card{overflow:visible}',
+    '.design-cornell .card-grid.has-arrow .mini-card + .mini-card::after{content:"↔";position:absolute;left:-13px;top:50%;transform:translateY(-50%);color:#d96b6b;font:800 11px "Noto Sans KR",sans-serif}',
+    '.design-cornell .mc-bar{display:none}',
+    '.design-cornell .mc-head{display:flex;align-items:center;flex-wrap:wrap;margin-bottom:1px}',
+    '.design-cornell .mc-title{font-size:9.4px;font-weight:800;color:#2f4a72;line-height:1.35}',
+    '.design-cornell .mc-big{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:12.6px;color:#1f3f72;line-height:1.38;margin:1px 0}',
+    '.design-cornell .mc-only .mc-big{text-align:center}',
+    '.design-cornell .mc-line{font-size:9.6px;line-height:1.48;color:#24324a}',
+    '.design-cornell .mc-sub{font-size:9.2px;color:#5c6d86;line-height:1.42;margin-top:1px}',
+    '.design-cornell .mc-small{font-size:8.6px;color:#7c8ba1;line-height:1.4;margin-top:1px}',
+    '.design-cornell .mc-ex{font:700 8.8px "Noto Sans KR",sans-serif;color:#2f5d9e;margin-top:2px;line-height:1.42}',
+    '.design-cornell .mc-warn{font-size:9px;font-weight:800;color:#c0392b;margin-top:1px;line-height:1.42}',
+    '.design-cornell .blk-foot{margin:3px 0 0;font-size:9px;color:#5c6d86;line-height:1.45}',
+    '.design-cornell .tbl-wrap{border:1.2px solid #b9cbe4;border-radius:6px;overflow:hidden}',
+    '.design-cornell .ntbl{width:100%;border-collapse:collapse}',
+    '.design-cornell .ntbl th{background:#e5efff;color:#2f4a72;font:800 8.8px "Noto Sans KR",sans-serif;padding:3.5px 6px;text-align:center;border-bottom:1.2px solid #b9cbe4}',
+    '.design-cornell .ntbl td{padding:3.5px 6px;text-align:center;font-size:9.4px;border-top:1px solid #d5e0ef;color:#24324a}',
+    '.design-cornell .ntbl td.td-c0{font-weight:800}',
+    '.design-cornell .blk-lead{margin:0 0 2px;font-size:9.8px;color:#5c6d86;line-height:1.48}',
+    '.design-cornell .flow-row{display:flex;align-items:center;justify-content:center;gap:4px;flex-wrap:wrap;margin:4px 0 1px}',
+    '.design-cornell .flow-pill{padding:3px 10px;border-radius:999px;font-size:10px;font-weight:700;border:1.2px solid var(--tint2);background:var(--tint);color:#1f3f72}',
+    '.design-cornell .flow-arrow{color:#d96b6b;font:800 12px "Noto Sans KR",sans-serif}',
+    '.design-cornell .tf-row{display:flex;align-items:stretch;gap:5px;margin:2px 0 1px}',
+    '.design-cornell .tf-box{flex:1 1 0;min-width:0;border:1.2px solid #c9d6ea;background:#f8fbff;border-radius:7px;padding:5px 7px;text-align:center;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}',
+    '.design-cornell .tf-box.tf-to{background:var(--tint);border-color:var(--tint2)}',
+    '.design-cornell .tf-main{font-size:11px;font-weight:800;color:#1f3f72;line-height:1.36}',
+    '.design-cornell .tf-pill{display:inline-block;font:800 8px "Noto Sans KR",sans-serif;background:#ffe680;color:#5a4708;padding:1px 6px;border-radius:4px}',
+    '.design-cornell .tf-note{font:800 8.4px "Noto Sans KR",sans-serif;color:#c0392b}',
+    '.design-cornell .tf-arrow{flex:0 0 20px;display:flex;align-items:center;justify-content:center;color:#d96b6b;font:800 14px "Noto Sans KR",sans-serif}',
+    '.design-cornell .ex-list{display:flex;flex-direction:column;gap:4px}',
+    '.design-cornell .ex-box{background:var(--tint);border:1.2px solid var(--tint2);border-radius:7px;padding:5px 8px}',
+    '.design-cornell .ex-main{display:flex;justify-content:space-between;align-items:center;gap:6px}',
+    '.design-cornell .ex-en{font-size:12px;font-weight:800;color:#1f3f72;line-height:1.36}',
+    '.design-cornell .ex-tag{font:800 8px "Noto Sans KR",sans-serif;background:#fff;border:1px solid #b9cbe4;color:#2f5d9e;padding:0.5px 5px;border-radius:4px;white-space:nowrap}',
+    '.design-cornell .ex-sub{font:600 8.8px "Noto Sans KR",sans-serif;color:#5c6d86;margin-top:1px;line-height:1.42}',
+    '.design-cornell .tree-q{display:flex;align-items:center;justify-content:center;gap:4px;width:max-content;max-width:100%;margin:2px auto 6px;background:#1f3f72;color:#fff;font-size:10px;font-weight:800;padding:3px 10px 3px 4px;border-radius:999px}',
+    '.design-cornell .tq-mark{width:15px;height:15px;border-radius:50%;background:#d96b6b;display:flex;align-items:center;justify-content:center;font:900 7.6px "Noto Sans KR",sans-serif;flex:none}',
+    '.design-cornell .tree-branches{display:grid;grid-template-columns:1fr 1fr;gap:6px}',
+    '.design-cornell .tree-branch{border:1.2px solid #c9d6ea;border-radius:7px;padding:5px 7px;background:#f8fbff}',
+    '.design-cornell .tree-branch.branch-yes{--ac2:#3f9a6e;--tint:#e4f5ec;--tint2:#b9e2cd;--deep:#1f6e4b}',
+    '.design-cornell .tree-branch.branch-no{--ac2:#c05a70;--tint:#fce8ec;--tint2:#f3c1cb;--deep:#9c3a50}',
+    '.design-cornell .tb-top{display:flex;align-items:center;gap:4px;margin-bottom:2px}',
+    '.design-cornell .tb-label{background:var(--ac2);color:#fff;font:800 7.6px "Noto Sans KR",sans-serif;padding:1px 5px;border-radius:4px;flex:none}',
+    '.design-cornell .tb-head{font-size:9.4px;font-weight:800;color:#1f3f72;line-height:1.3}',
+    '.design-cornell .tb-item{border-top:1px dashed #c9d6ea;padding-top:2px;margin-top:2px}',
+    '.design-cornell .tb-cond{font:800 8px "Noto Sans KR",sans-serif;color:#5c6d86}',
+    '.design-cornell .tb-res{font-size:9.4px;font-weight:800;color:#24324a;line-height:1.32}',
+    '.design-cornell .tb-ex{font:600 8.2px "Noto Sans KR",sans-serif;color:#2f5d9e;margin-top:1px}',
+    '.design-cornell .check-box{border:1.2px dashed #b9cbe4;border-radius:7px;background:#f8fbff;padding:5px 8px;margin-top:2px}',
+    '.design-cornell .check-label{font:800 8.4px "Noto Sans KR",sans-serif;color:#2f5d9e;letter-spacing:.2px;margin-bottom:1px}',
+    '.design-cornell .check-list{list-style:none}',
+    '.design-cornell .check-list li{font-size:9.6px;line-height:1.5;color:#24324a}',
+    '.design-cornell .ck-num{margin-right:3px}',
+    '.design-cornell .ck-arrow{color:#d96b6b;margin:0 3px;font-weight:800}',
+    '.design-cornell .blk.blk-callout{border:1.2px solid #f0d49a;border-left:4px solid #d99a3a;background:#fff8ea;border-radius:7px;padding:5px 8px;font-size:9.8px;margin-top:0}',
+    '.design-cornell .co-label{font:800 8.8px "Noto Sans KR",sans-serif;color:#a8681a;margin-bottom:1px}',
+    /* 하단 FINAL + SUMMARY · 핵심 요약 */
+    '.design-cornell .note-final{margin-top:9px;border:1.4px solid #c3d3ea;border-radius:8px;overflow:hidden;background:#fff}',
+    '.design-cornell .note-final .cn-part{border-top:none}',
+    '.design-cornell .cn-final .cn-part-badge{background:#1f3f72}',
+    '.design-cornell .cn-final .cn-part-note{background:#fff4d6}',
+    '.design-cornell .cn-summary{border-top:1px solid #dbe5f2;padding:7px 10px 8px;background:#fff}',
+    '.design-cornell .cn-summary-head{display:flex;align-items:baseline;gap:5px;margin-bottom:4px}',
+    '.design-cornell .cn-summary-label{font:900 8.4px "Noto Sans KR",sans-serif;letter-spacing:1.4px;color:#fff;background:#1f3f72;padding:2px 7px;border-radius:4px}',
+    '.design-cornell .cn-summary-dot{color:#8a99ad;font-weight:800}',
+    '.design-cornell .cn-summary-title{font-family:"Yeon Sung","Noto Sans KR",sans-serif;font-size:15px;color:#1f3f72}',
+    '.design-cornell .cn-summary-hint{margin-left:auto;font:600 8px "Noto Sans KR",sans-serif;color:#8a99ad}',
+    '.design-cornell .cn-sum-list{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:2px 16px}',
+    '.design-cornell .cn-sum-list li{position:relative;padding:2.5px 0 2.5px 13px;font-size:9.4px;line-height:1.45;color:#24324a;border-bottom:1px dotted #cfdcee}',
+    '.design-cornell .cn-sum-list li::before{content:"";position:absolute;left:1px;top:6px;width:6px;height:6px;border-radius:50%;background:#d96b6b}',
+    '.design-cornell .cn-sum-key{font-weight:800;color:#2f5d9e;margin-right:4px}',
+    '.design-cornell .cn-sum-key::after{content:"—";color:#8a99ad;margin-left:4px;font-weight:700}',
+    '.design-cornell .ox-box{border:1.2px dashed #b9cbe4;border-radius:7px;margin:7px 9px 0;padding:6px 9px;background:#f8fbff}',
+    '.design-cornell .ox-title{font-size:10.6px;font-weight:800;color:#1f3f72}',
+    '.design-cornell .ox-hint{font:600 8px "Noto Sans KR",sans-serif;color:#6a7c96;margin-left:6px}',
+    '.design-cornell .ox-list{list-style:none}',
+    '.design-cornell .ox-list li{display:grid;grid-template-columns:12px 18px 1fr 17px;column-gap:4px;align-items:center;padding:1.6px 0}',
+    '.design-cornell .ox-check{width:10px;height:10px;border:1.4px solid #2f5d9e;border-radius:2px;background:#fff}',
+    '.design-cornell .ox-num{font:700 8.4px "Noto Sans KR",sans-serif;color:#5c6d86;text-align:right}',
+    '.design-cornell .ox-stmt{font-size:9.6px;line-height:1.42;color:#24324a}',
+    '.design-cornell .ox-ex{font:600 8.4px "Noto Sans KR",sans-serif;color:#5c6d86;margin-left:4px}',
+    '.design-cornell .ox-ans{width:15px;height:15px;border-radius:4px;display:flex;align-items:center;justify-content:center;font:800 8px "Noto Sans KR",sans-serif}',
+    '.design-cornell .ox-ans.ans-o{background:#d6f0e0;color:#1d6b4f;border:1px solid #9fd3b4}',
+    '.design-cornell .ox-ans.ans-x{background:#fde0e5;color:#a33548;border:1px solid #eeb0bc}',
+    '.design-cornell .fix-box{border:1.2px dashed #b9cbe4;border-radius:7px;margin:7px 9px 9px;padding:6px 9px;background:#fff}',
+    '.design-cornell .fix-title{font-size:10.4px;font-weight:800;color:#1f3f72}',
+    '.design-cornell .fix-note{font:600 8px "Noto Sans KR",sans-serif;color:#6a7c96;margin-left:6px}',
+    '.design-cornell .fix-list{list-style:none;display:grid;grid-template-columns:1fr 1fr;gap:1px 10px;margin-top:3px}',
+    '.design-cornell .fix-list li{display:flex;align-items:flex-start;gap:5px;font-size:9.2px;line-height:1.44;color:#24324a}',
+    '.design-cornell .fx-check{flex:none;width:9.5px;height:9.5px;border:1.4px solid #2f5d9e;border-radius:2px;margin-top:2.5px;background:#fff}',
+    '.design-cornell .note-foot{display:flex;justify-content:space-between;gap:10px;margin-top:9px;border-top:1.4px solid #c3d3ea;padding-top:3px;font:600 8.2px "Noto Sans KR",sans-serif;color:#6a7c96}',
+    /* 인쇄 시 블록·큐 행이 쪽 경계에서 잘리지 않게 */
+    '.design-cornell .cn-row,.design-cornell .cn-part,.design-cornell .cn-summary,.design-cornell .cn-summary li,.design-cornell .ox-box,.design-cornell .fix-box,.design-cornell .formula-box,.design-cornell .mini-card,.design-cornell .ex-box,.design-cornell .tf-row,.design-cornell .flow-row,.design-cornell .tree-branch,.design-cornell .tb-item,.design-cornell .check-box,.design-cornell .tbl-wrap{break-inside:avoid;page-break-inside:avoid}',
+    '.design-cornell .cn-part{break-after:avoid;page-break-after:avoid}',
+    /* 모바일 640px 이하 — 큐 열을 블록 위쪽 라벨·질문 헤더로 쌓기 */
+    '@media screen and (max-width:640px){',
+    '.design-cornell .cn-head-grid{grid-template-columns:1fr}',
+    '.design-cornell .cn-review{border-left:none;border-top:1.4px solid #b9cbe4;min-width:0;flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:5px 8px;padding:6px 11px}',
+    '.design-cornell .cn-review-note{display:none}',
+    '.design-cornell .cn-part,.design-cornell .cn-row{grid-template-columns:1fr}',
+    '.design-cornell .cn-cue{border-right:none;border-bottom:1.4px solid #e2b1b1;padding:5px 9px;display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 8px}',
+    '.design-cornell .cn-cue-top{margin:0;gap:5px;justify-content:flex-start}',
+    '.design-cornell .cn-cue-title{font-size:12px}',
+    '.design-cornell .cn-cue-tag{margin-top:0}',
+    '.design-cornell .cn-cue-gist{margin:0;padding:0;border-top:none;flex-basis:100%}',
+    '.design-cornell .cn-cue-sub{margin:0}',
+    '.design-cornell .cn-part-cue{display:flex;align-items:center;padding:4px 9px}',
+    '.design-cornell .cn-note{padding:6px 9px}',
+    '.design-cornell .cn-part-note{padding:5px 9px}',
+    '}',
     /* print (인쇄·PDF 최적화) */
     '@media print{',
     '.sheet{-webkit-print-color-adjust:exact;print-color-adjust:exact;box-shadow:none!important;margin:0!important;width:210mm!important;max-width:none!important}',
@@ -1368,6 +1721,11 @@
     /* 치트시트는 인쇄할 때 2열 그리드로 고정 (멀티컬럼 페이지 분할 시 빈 열이 생기는 문제 방지) */
     '.sheet.design-cheat .note-sections{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);column-gap:8mm;row-gap:4px;column-rule:none}',
     '.sheet.design-cheat .note-section{margin:0}',
+    '.sheet.design-cornell{padding-bottom:6mm}',
+    '.sheet.design-cornell .cn-head{break-inside:avoid;break-after:avoid;page-break-inside:avoid;page-break-after:avoid}',
+    '.sheet.design-cornell .cn-row,.sheet.design-cornell .cn-part{break-inside:avoid;page-break-inside:avoid}',
+    '.sheet.design-cornell .cn-part{break-after:avoid;page-break-after:avoid}',
+    '.sheet.design-cornell .cn-summary,.sheet.design-cornell .cn-summary li{break-inside:avoid;page-break-inside:avoid}',
     '}'
   ].join('\n');
 

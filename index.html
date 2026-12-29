@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>영어 AI 노트 스튜디오 — 7단계 검수형 노트 제작</title>
-<meta name="description" content="영어 개념을 넣으면 ChatGPT · Claude와 함께 1차 개념 검토 → 지적 확인·반영 → 노트 작성 → 2차 전체 검토 → A4 완성(7가지 디자인: 굿노트·교과서·치트시트·딥그린 인포그래픽·세이지 어법·CORE POINT·플로우차트)까지 7단계로 만들어 주는 복붙 AI 전용 검수형 노트 스튜디오. 입력 글을 분석해 어울리는 AI 조합을 실시간으로 알려 줘요.">
+<meta name="description" content="영어 개념을 넣으면 ChatGPT · Claude와 함께 1차 개념 검토 → 지적 확인·반영 → 노트 작성 → 2차 전체 검토 → A4 완성(8가지 디자인: 굿노트·교과서·치트시트·딥그린 인포그래픽·세이지 어법·CORE POINT·플로우차트·코넬 복습 노트)까지 7단계로 만들어 주는 복붙 AI 전용 검수형 노트 스튜디오. 입력 글을 분석해 어울리는 AI 조합을 실시간으로 알려 줘요.">
 <meta name="theme-color" content="#f5f7fb">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
@@ -122,7 +122,7 @@
       <div class="card-head">
         <span class="kicker">STEP 2 · 디자인 선택</span>
         <h2 id="h-step2">어떤 스타일로 만들까요?</h2>
-        <p>실제 완성 모습을 축소한 미리보기예요. 완성 후에도 <b>재생성 없이</b> 디자인 7종을 바로 갈아끼울 수 있어요. 같은 노트 JSON 하나로 모든 디자인이 그려져요.</p>
+        <p>실제 완성 모습을 축소한 미리보기예요. 완성 후에도 <b>재생성 없이</b> 디자인 8종을 바로 갈아끼울 수 있어요. 같은 노트 JSON 하나로 모든 디자인이 그려져요.</p>
       </div>
       <div class="design-grid" id="designGrid">
         <button type="button" class="design-card" data-design="goodnote" aria-pressed="false">
@@ -179,6 +179,14 @@
             <div class="dm-top"><span class="dm-idx">7</span><span class="dm-name">플로우차트 손필기</span></div>
             <p>파스텔 컬러 노드(시안·민트·라벤더·블러시·앰버·피치) + 검정 테두리 + 화살표 연결 + 파란 주석 라벨 + 빨간 밑줄 결론.</p>
             <div class="dm-feats"><span>컬러 노드</span><span>화살표 연결</span><span>파란 주석</span></div>
+          </div>
+        </button>
+        <button type="button" class="design-card" data-design="cornell" aria-pressed="false">
+          <div class="thumb"><div class="thumb-inner" data-thumb="cornell"></div></div>
+          <div class="design-meta">
+            <div class="dm-top"><span class="dm-idx">8</span><span class="dm-name">코넬 복습 노트</span><span class="dm-tag">복습용</span></div>
+            <p>상단 <b>복습 체크(당일·1주 뒤·1달 뒤)</b> + 좌측 <b>키워드·질문(Cue)</b> / 우측 필기 2단 + 붉은 세로 구분선 + 하단 <b>SUMMARY 핵심 요약</b>.</p>
+            <div class="dm-feats"><span>복습 체크 3칸</span><span>큐 2단</span><span>SUMMARY 요약</span></div>
           </div>
         </button>
       </div>
@@ -332,6 +340,7 @@
         <button type="button" class="ds-btn" data-design="sage_grammar">⑤ 세이지 어법 끝 정리</button>
         <button type="button" class="ds-btn" data-design="core_point">⑥ CORE POINT 2단</button>
         <button type="button" class="ds-btn" data-design="flowchart">⑦ 플로우차트 손필기</button>
+        <button type="button" class="ds-btn" data-design="cornell">⑧ 코넬 복습 노트</button>
       </div>
       <div class="toolbar">
         <button type="button" class="btn primary" id="printBtn">🖨 인쇄 / PDF 저장</button>
@@ -393,12 +402,12 @@
         <h4>7단계 한눈에</h4>
         <ol class="usage-steps">
           <li><span class="um-n">1</span><span><b>개념 넣기 + AI 조합 분석</b> <em>(고1~3 전체 통합 기준)</em></span></li>
-          <li><span class="um-n">2</span><span><b>디자인 7종 선택</b></span></li>
+          <li><span class="um-n">2</span><span><b>디자인 8종 선택</b></span></li>
           <li><span class="um-n">3</span><span><b>1차 검토</b> <em>(Claude 추천)</em></span></li>
           <li><span class="um-n">4</span><span><b>수정 반영/유지</b></span></li>
           <li><span class="um-n">5</span><span><b>노트 작성</b> <em>(ChatGPT 추천)</em></span></li>
           <li><span class="um-n">6</span><span><b>2차 검토</b> <em>(Claude 추천 · 패치 전용)</em></span></li>
-          <li><span class="um-n">7</span><span><b>완성</b> <em>(재생성 없이 7종 즉시 전환!)</em></span></li>
+          <li><span class="um-n">7</span><span><b>완성</b> <em>(재생성 없이 8종 즉시 전환!)</em></span></li>
         </ol>
       </section>
       <section class="usage-sec">
@@ -406,7 +415,7 @@
         <ul class="usage-tips">
           <li><b>2차 검토</b>는 노트 전체를 다시 쓰지 않고 <b>최소 패치(before → after)</b>만 받아 빠르게 고쳐요. 적용된 패치는 <b>↩ 되돌리기</b> 가능!</li>
           <li>복사 전엔 <b>🔎 프롬프트 검사</b> 버튼으로 빠진 부분이 없는지 확인하고, <b>🗂 보관함 → JSON 백업</b>으로 PC ↔ 아이폰 노트를 옮겨요.</li>
-          <li><b>‘시험 직전 치트시트’</b>는 2쪽 압축용, <b>‘딥그린 인포그래픽’</b>은 깔끔 정리용!</li>
+          <li><b>‘시험 직전 치트시트’</b>는 2쪽 압축용, <b>‘딥그린 인포그래픽’</b>은 깔끔 정리용, <b>‘코넬 복습 노트’</b>는 왼쪽 큐를 가리고 떠올리는 복습·인쇄 체크용!</li>
         </ul>
       </section>
       <p class="usage-footnote">모든 처리는 이 브라우저 안에서만 돼요 — 서버 전송·API 호출 없음. AI 답변을 직접 복사해 붙여넣는 방식이라 ChatGPT · Claude의 사용 한도만 써요.</p>

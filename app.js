@@ -165,6 +165,7 @@
     if (d === 'sage_grammar') return '⑤ 세이지 어법 끝 정리(2단 손글씨 노트): 2단 칼럼에 들어가도록 한 블록을 길게 늘어뜨리지 말고 짧은 bullets·cards·table·tree로 잘게 나눠 배치. 핵심 규칙은 formula, 예외·함정은 짧은 callout이나 warn, 예문 변형은 transform. 각 섹션에 check 1개.';
     if (d === 'core_point') return '⑥ CORE POINT 2단(2단 손필기): 각 블록은 제목 + 짧은 내용으로 간결하게. 핵심 규칙은 formula, 비교는 table·cards(cols 2), 예외·함정은 짧은 callout·warn·foot, 예문 변형은 transform. 문장은 30자 안팎으로 짧게. 각 섹션에 check 1개, meta.tagline에 이 단원의 1줄 학습 목표(CORE POINT)를 적음.';
     if (d === 'flowchart') return '⑦ 플로우차트 손필기: 도식 중심 구성 — 판별은 tree, 순서·변환은 transform·flow, 핵심 공식은 formula, 비교는 table·cards. 각 블록 제목은 짧게, formulaNote·foot에는 파란 주석처럼 한 줄 보충만. 각 섹션에 check 1개.';
+    if (d === 'cornell') return '⑧ 코넬 복습 노트: 각 블록의 title은 왼쪽 큐(Cue) 열의 질문·키워드로 쓰이므로 짧고 또렷하게(20자 안팎). 핵심 규칙은 formula, 비교는 table·cards(cols 2), 예문 변형은 transform, 판별은 tree, 문답은 check로 구성. 섹션마다 check 1개. final.cheatRows 6~8줄을 하단 SUMMARY 핵심 요약으로 채우고, final.ox 정확히 10문항·final.checklist 4~6개도 채움.';
     return designSpec('goodnote');
   }
   function isDesign(d) { return NoteRender.DESIGN_ORDER.indexOf(d) >= 0; }
@@ -1460,7 +1461,7 @@
         return '<li><span class="ol-badge">' + esc(s.badge || 'PART') + '</span><span class="ol-title">' + fmt(s.title || '') + '</span>' + (s.titleEn ? '<span class="ol-en">' + esc(s.titleEn) + '</span>' : '') + '</li>';
       }).join('') + '</ol>' +
       (isMerged ? '<p class="merged-note">✂️ 원문 ' + sp.count + '파트를 하나의 노트로 병합했어요 — PART 번호 재정렬 · 중복 블록·OX 정리 완료</p>' : '') +
-      '<p class="hint" style="margin-top:10px">7단계 완성 화면에서 이 노트를 <b>굿노트 / 교과서 / 치트시트 / 인포그래픽 / 세이지 / CORE POINT / 플로우차트</b> 7가지 디자인으로 바로 바꿔 볼 수 있어요.</p>' +
+      '<p class="hint" style="margin-top:10px">7단계 완성 화면에서 이 노트를 <b>굿노트 / 교과서 / 치트시트 / 인포그래픽 / 세이지 / CORE POINT / 플로우차트 / 코넬 복습 노트</b> 8가지 디자인으로 바로 바꿔 볼 수 있어요.</p>' +
       '</div>';
   }
 
@@ -1591,7 +1592,9 @@
     $$('#zoomSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.zoom === state.zoom); });
     var sheet = $('#pvSheet');
     sheet.className = 'sheet design-' + state.design;
-    sheet.innerHTML = NoteRender.renderNoteInner(note);
+    sheet.dataset.design = state.design;
+    /* 코넬은 큐(Cue) 열·상단 복습 체크·하단 SUMMARY 구조가 따로 있어 디자인별 마크업으로 그린다. 나머지 7종은 기존과 100% 동일. */
+    sheet.innerHTML = NoteRender.renderNoteInner(note, state.design === 'cornell' ? 'cornell' : null);
     $('#saveLibBtn').textContent = state.currentId ? '💾 보관함에 업데이트' : '💾 보관함에 저장';
     fitPreview();
     setTimeout(fitPreview, 60);
