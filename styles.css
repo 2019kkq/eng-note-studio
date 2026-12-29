@@ -434,6 +434,54 @@ h1,h2,h3,h4,p{margin:0}
 .ln-hint{margin-top:6px;font-size:11.5px;color:var(--sub);line-height:1.55}
 .long-warn{margin-top:10px;border:1px solid #f0c36d;background:#fff7e0;color:#7a4b00;border-radius:12px;padding:8px 11px;font-size:12px;line-height:1.55}
 .long-warn b{color:#5f3900}
+.long-warn .btn{margin-top:6px}
+.long-warn.danger{border-color:#f0a8a8;background:#fff1f1;color:#7a1f1f}
+.long-warn.danger b{color:#5f1515}
+.ln-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:8px}
+.ln-preview{margin:8px 0 0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px}
+.ln-preview .ln-part{display:block;white-space:normal;font-size:11.5px;line-height:1.5;border-radius:9px;padding:5px 8px;overflow-wrap:anywhere}
+.ln-part-meta{color:var(--faint);font-weight:600}
+.ln-part-head{color:var(--ink2);font-weight:700}
+.file-row{row-gap:6px}
+.file-name{min-width:0;max-width:100%;overflow-wrap:anywhere;word-break:break-word}
+.textarea:disabled{opacity:.6;background:#f1f3f8;cursor:not-allowed}
+/* ---------- 긴 글 단계별 분할 모드 안내 (STEP 2) ---------- */
+.split-mode-note{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:9px 11px;border:1.5px solid #c7d5ff;border-radius:12px;background:linear-gradient(180deg,#f3f7ff,#fff);font-size:12px;color:var(--ink2);line-height:1.55}
+.split-mode-note b{color:var(--ink)}
+.smn-tag{font:800 11px var(--ui);color:var(--brand-d);background:var(--brand-soft);border-radius:999px;padding:2px 9px;white-space:nowrap}
+.split-mode-note .btn{margin-left:auto}
+/* ---------- PDF 불러오기 모달 ---------- */
+.pdf-card{width:min(500px,100%)}
+.pdf-file{display:flex;align-items:center;gap:9px;margin:8px 0 12px;padding:9px 11px;border:1px solid var(--line);border-radius:12px;background:#f8faff;min-width:0}
+.pdf-file-ico{font-size:22px;line-height:1;flex:none}
+.pdf-file-txt{min-width:0;display:flex;flex-direction:column;gap:2px}
+.pdf-file-txt b{font-size:12.5px;color:var(--ink);overflow-wrap:anywhere;word-break:break-word;line-height:1.4}
+.pdf-file-txt span{font-size:11.5px;color:var(--faint);font-weight:600}
+.pdf-loading{display:flex;align-items:center;gap:10px;padding:12px 4px;font-size:12.5px;color:var(--ink2);font-weight:600}
+.pdf-loading .spinner{width:22px;height:22px}
+.pdf-row{margin-top:10px}
+.pdf-range{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.pdf-num{width:76px;padding:8px 10px;font-size:14px;text-align:center;font-weight:700}
+.pdf-tilde{color:var(--faint);font-weight:700}
+.pdf-of{font-size:12px;color:var(--sub);font-weight:700;white-space:nowrap}
+.pdf-quick{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+.pdf-q{border:1px solid var(--line2);background:#fff;border-radius:999px;padding:4px 10px;font:700 11.5px var(--ui);color:var(--ink2);cursor:pointer;white-space:nowrap}
+.pdf-q:hover{background:#f6f8fc}
+.pdf-modes{display:inline-flex;background:#eceff6;padding:3px;border-radius:11px;gap:2px;margin-top:2px}
+.pdf-mode{border:0;background:transparent;padding:7px 11px;border-radius:8px;font:700 12px var(--ui);color:var(--sub);cursor:pointer;white-space:nowrap}
+.pdf-mode.on{background:#fff;color:var(--brand-d);box-shadow:0 1px 4px rgba(20,30,70,.16)}
+.pdf-msg{margin-top:10px;border-radius:12px;padding:9px 11px;font-size:12px;line-height:1.6;border:1px solid transparent;overflow-wrap:anywhere}
+.pdf-msg.err{border-color:#f0a8a8;background:#fff1f1;color:#7a1f1f}
+.pdf-msg.warn{border-color:#f0c36d;background:#fff7e0;color:#7a4b00}
+.pdf-msg .btn{margin-top:7px}
+.pdf-progress{display:flex;align-items:center;gap:9px;margin-top:10px;padding:9px 11px;border:1px solid #c7d5ff;border-radius:12px;background:#f3f7ff}
+.pdf-spin{width:20px;height:20px;border-width:2.5px}
+.pdf-progress-main{flex:1 1 auto;min-width:0}
+.pdf-progress-main>span{display:block;font-size:12px;font-weight:800;color:var(--ink)}
+.pdf-bar{height:6px;border-radius:999px;background:#dfe6f5;margin-top:5px;overflow:hidden}
+.pdf-bar i{display:block;height:100%;width:0;background:var(--brand);border-radius:999px;transition:width .15s}
+.pdf-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:14px}
+.pdf-actions .btn{flex:1 1 auto}
 
 /* ---------- 긴 개념: 파트 선택 바 · 자동 진행 표 ---------- */
 .part-bar{margin-bottom:12px;border:1.5px solid #c7d5ff;border-radius:14px;background:linear-gradient(180deg,#f3f7ff,#fff);padding:10px 12px}
@@ -698,6 +746,12 @@ body.dz-lock{overflow:hidden}
   .trap-foot-btns{width:100%}
   .trap-foot-btns .btn{flex:1 1 auto}
   .pb-btn{padding:6px 9px;font-size:11.5px}
+  .split-mode-note .btn{margin-left:0;width:100%;white-space:normal}
+  .pdf-card{padding:16px 14px 14px}
+  .pdf-modes{display:flex;width:100%}
+  .pdf-mode{flex:1 1 auto;white-space:normal;padding:7px 8px}
+  .pdf-actions .btn{flex:1 1 100%}
+  .ln-actions .btn{flex:1 1 auto;white-space:normal}
   .lp-detail{flex:1 1 100%}
   .sub-h .btn.small{margin-left:0;margin-top:4px}
   .sample-cta{padding:12px 12px}

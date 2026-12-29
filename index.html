@@ -62,7 +62,7 @@
       <div class="card-head">
         <span class="kicker">STEP 1 · 개념 넣기</span>
         <h2 id="h-step1">영어 개념 입력</h2>
-        <p>교과서나 필기한 개념을 붙여넣거나 <b>.txt</b> 파일로 올려 주세요. 사진은 아래 팁처럼 <b>ChatGPT · Claude</b>에 먼저 올려 텍스트로 바꿔요.</p>
+        <p>교과서나 필기한 개념을 붙여넣거나 <b>.txt</b> · <b>.pdf</b> 파일로 올려 주세요. PDF는 쪽 범위를 골라 브라우저 안에서만 읽어요. 사진은 아래 팁처럼 <b>ChatGPT · Claude</b>에 먼저 올려 텍스트로 바꿔요.</p>
       </div>
 
       <div class="form-grid">
@@ -75,10 +75,11 @@
       <div class="field mt14">
         <div class="lbl-row"><label class="lbl" for="conceptInput">영어 개념 텍스트</label><span class="count" id="conceptCount">0자</span></div>
         <textarea class="textarea" id="conceptInput" spellcheck="false" placeholder="예)&#10;[Part 1] 동사 형태 &amp; 접속사&#10;* 접속사 개수 + 1 = 문장의 본동사 개수&#10;* 접속사 4종: 명사절 / 형용사절 / 부사절 / 등위접속사&#10;..."></textarea>
-        <div class="row mt8">
+        <div class="row mt8 file-row">
           <label class="btn ghost small file-btn">📄 .txt 파일 불러오기<input type="file" id="txtFile" accept=".txt,text/plain" hidden></label>
-          <span class="hint" id="txtName"></span>
+          <label class="btn ghost small file-btn">📄 .pdf 파일 불러오기<input type="file" id="pdfFile" accept=".pdf,application/pdf" hidden></label>
           <button type="button" class="btn ghost small" id="clearInputBtn">비우기</button>
+          <span class="hint file-name" id="txtName"></span>
         </div>
       </div>
 
@@ -124,6 +125,8 @@
         <h2 id="h-step2">어떤 스타일로 만들까요?</h2>
         <p>실제 완성 모습을 축소한 미리보기예요. 완성 후에도 <b>재생성 없이</b> 디자인 8종을 바로 갈아끼울 수 있어요. 같은 노트 JSON 하나로 모든 디자인이 그려져요.</p>
       </div>
+      <!-- 긴 글 단계별 분할 모드 안내 (STEP 1에서 시작한 경우) -->
+      <div class="split-mode-note" id="splitModeNote" hidden></div>
       <!-- 입력 글 특징에 맞춘 디자인 자동 추천 (순수 JS) -->
       <div class="design-reco" id="designReco" hidden></div>
       <div class="design-grid" id="designGrid">
@@ -434,8 +437,9 @@
           <li><b>① 검토=Claude / 노트=ChatGPT</b> — 1차·2차 <b>검토</b>는 미묘한 문법 함정에 날카로운 <b>Claude</b>, 5단계 <b>노트 작성</b>은 긴 구조 출력이 안정적인 <b>ChatGPT</b>가 유리해요. 1단계의 <b>🎯 이 글에 어울리는 AI 조합</b> 카드가 입력 글을 분석해 실시간으로 알려 주고, 각 단계 버튼의 <b>추천</b> 배지도 자동으로 바뀌어요.</li>
           <li><b>② 원클릭 루틴</b> — <b>[📋 복사 + ChatGPT 열기]</b> / <b>[📋 복사 + Claude 열기]</b>를 누르면 프롬프트가 복사되며 새 탭이 열려요 → 그대로 <b>붙여넣기(Ctrl+V / 길게 눌러 붙여넣기)</b> → <b>AI 답변 코드박스 오른쪽 위 [복사(Copy)] 버튼</b> 한 번만 눌러 <b>[📋 클립보드에서 바로 붙여넣기]</b> 하면 JSON이면 자동 적용까지 돼요. (새 탭이 막히면 버튼을 한 번 더 누르거나 chatgpt.com · claude.ai/new 를 직접 열어 붙여넣으세요.)</li>
           <li><b>③ 답변이 잘렸을 때</b> — AI가 JSON을 중간에 끊으면 <b>✂️ 끊김 진단</b>과 함께 <b>[“이어서 써 줘” 프롬프트 복사]</b> 버튼이 떠요. 같은 AI 채팅에 붙여넣으면 끊긴 지점부터 이어서 받아요.</li>
-          <li><b>④ 사전 체크 &amp; 긴 글 분할</b> — 1단계에서 AI 없이 단골 어법 함정을 먼저 의심 포인트로 잡아 주고, <b>2,500자 초과</b> 긴 개념은 문단·소제목 경계로 자동 분할해 파트별로 복사·적용한 뒤 <b>하나의 노트로 병합</b>해요.</li>
-          <li><b>⑤ A4 PDF</b> — 7단계 인쇄 창에서 <b>‘배경 그래픽’</b>을 꼭 켜면 모눈·형광펜·색상이 그대로 나와요.</li>
+          <li><b>④ 사전 체크 &amp; 긴 글 분할</b> — 1단계에서 AI 없이 단골 어법 함정을 먼저 의심 포인트로 잡아 주고, <b>2,500자 초과</b> 긴 개념은 문단·소제목 경계로 자동 분할해 파트별로 복사·적용한 뒤 <b>하나의 노트로 병합</b>해요. 안내 배너의 <b>[나뉜 파트 미리 보기 ▾]</b>로 파트를 확인하고 <b>[1파트부터 단계별로 시작 →]</b>로 바로 들어가요.</li>
+          <li><b>⑤ .pdf 불러오기</b> — 1단계 <b>.pdf 파일 불러오기</b>로 교재·필기 PDF를 올려 <b>쪽 범위(예: 1~3쪽)</b>만 골라 텍스트로 넣어요. 글자는 <b>브라우저 안에서만</b> 읽고(서버 전송 없음), 이미지 스캔본은 ChatGPT · Claude에 먼저 올려 텍스트로 바꿔 주세요.</li>
+          <li><b>⑥ A4 PDF 저장</b> — 7단계 인쇄 창에서 <b>‘배경 그래픽’</b>을 꼭 켜면 모눈·형광펜·색상이 그대로 나와요.</li>
         </ul>
       </section>
       <section class="usage-sec">
@@ -497,6 +501,52 @@
   </div>
 </div>
 
+<!-- PDF 불러오기 모달 (STEP 1 · 브라우저 안 로컬 처리) -->
+<div class="modal" id="pdfImportModal" hidden>
+  <div class="modal-backdrop" data-pdf-close="1"></div>
+  <div class="modal-card pdf-card" id="pdfCard" role="dialog" aria-modal="true" aria-labelledby="pdfModalTitle" tabindex="-1">
+    <div class="modal-head"><h3 id="pdfModalTitle">📄 PDF 불러오기</h3><button type="button" class="icon-btn" id="pdfClose" aria-label="닫기">✕</button></div>
+    <div class="pdf-file">
+      <span class="pdf-file-ico" aria-hidden="true">📄</span>
+      <div class="pdf-file-txt"><b id="pdfName">-</b><span id="pdfMeta">PDF 여는 중…</span></div>
+    </div>
+    <div class="pdf-loading" id="pdfLoading"><span class="spinner"></span><span id="pdfLoadingTxt">PDF 여는 중…</span></div>
+    <div class="pdf-msg err" id="pdfErrorBox" hidden></div>
+    <div class="pdf-msg warn" id="pdfNotice" hidden></div>
+    <div id="pdfReady" hidden>
+      <div class="pdf-row">
+        <span class="lbl">쪽 범위</span>
+        <div class="pdf-range">
+          <input class="input pdf-num" id="pdfStart" type="number" inputmode="numeric" min="1" step="1" aria-label="시작 쪽">
+          <span class="pdf-tilde" aria-hidden="true">~</span>
+          <input class="input pdf-num" id="pdfEnd" type="number" inputmode="numeric" min="1" step="1" aria-label="끝 쪽">
+          <span class="pdf-of" id="pdfTotalLbl">/ 총 0쪽</span>
+        </div>
+        <div class="pdf-quick" id="pdfQuick"></div>
+        <p class="hint" id="pdfRangeHint"></p>
+      </div>
+      <div class="pdf-row" id="pdfModeRow" hidden>
+        <span class="lbl">기존 글 처리</span>
+        <div class="pdf-modes" role="group" aria-label="기존 글 처리 방식">
+          <button type="button" class="pdf-mode on" data-pdf-mode="append">뒤에 이어 붙이기</button>
+          <button type="button" class="pdf-mode" data-pdf-mode="replace">새로 덮어쓰기</button>
+        </div>
+      </div>
+      <div class="pdf-progress" id="pdfProgress" hidden>
+        <span class="spinner pdf-spin"></span>
+        <div class="pdf-progress-main">
+          <span id="pdfProgressTxt">1 / 4쪽 읽는 중...</span>
+          <div class="pdf-bar"><i id="pdfBarFill"></i></div>
+        </div>
+      </div>
+      <div class="pdf-actions">
+        <button type="button" class="btn primary small" id="pdfRun">선택 범위 불러오기</button>
+        <button type="button" class="btn ghost small" id="pdfCancel">취소</button>
+      </div>
+    </div>
+  </div>
+</div>
+
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
 <!-- 인쇄 전용 포털 (화면에는 숨김 · @media print에서 이 안의 .sheet만 인쇄) -->
@@ -507,6 +557,7 @@
 <script src="note_ops.js"></script>
 <script src="trap_check.js"></script>
 <script src="ai_reco.js"></script>
+<script src="pdf_import.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -24,6 +24,9 @@
   var SEV = { error: '오류', caution: '주의', suggestion: '보완 제안' };
   var BLOCK_TYPES = { formula: 1, bullets: 1, cards: 1, table: 1, flow: 1, transform: 1, example: 1, tree: 1, check: 1, callout: 1 };
   var CHECK_AREAS = ['누락 항목', '앞뒤 용어 일관성', '예외 누락', '학년 수준 적합성', '표기 오류'];
+  /* 한 번에 생성(oneshot) 프롬프트에 원문을 자르지 않고 그대로 넣을 수 있는 최대 글자 수.
+     이 한도를 넘으면 원문을 몰래 자르지 않고, 명확히 경고한 뒤 단계별 자동 분할로 유도한다. */
+  var ONESHOT_CHAR_LIMIT = 18000;
   var TIP_JSON = '```json 코드블록과 앞뒤 설명은 자동으로 지워요. AI 답변은 코드박스 오른쪽 위 복사 버튼 한 번으로 복사해 오세요. 그래도 안 되면 AI에게 “설명 없이 ```json 코드블록 안에 JSON 객체 하나만 다시 출력해 줘”라고 부탁해 보세요.';
 
   var AI = window.AIRecommend || null;
@@ -41,7 +44,8 @@
     trapFindings: [], trapPick: {}, trapOpen: true,
     progress: null, copyPart: 1, copyPartNotes: {}, copyR1Parts: {},
     review2Undo: null,
-    s5Folded: false, s5Reopen: false
+    s5Folded: false, s5Reopen: false,
+    lnPreviewOpen: false
   };
 
   /* ============================================================
@@ -208,6 +212,26 @@
     var sp = conceptSplit();
     if (!sp.split) return null;
     return conceptPart(state.copyPart || 1);
+  }
+  /* 한 번에 생성 한도(18,000자)를 넘어 원문을 자르지 않고는 원샷을 쓸 수 없는지 */
+  function oneshotOverLimit() {
+    var sp = conceptSplit();
+    return !!(sp.split && sp.length > ONESHOT_CHAR_LIMIT);
+  }
+  /* STEP 1 배너의 [1파트부터 단계별로 시작 →] — 단계별 분할 모드로 STEP 2에 진입 */
+  function startSplitFlow() {
+    var sp = conceptSplit();
+    if (!sp.split) { toast('2,500자 이하 글은 자동 분할이 필요 없어요'); return; }
+    state.copyTab = 'step'; state.copyPart = 1; state.copyR1Parts = {}; state.copyPartNotes = {}; state.confirmCopy = null;
+    state.maxStep = Math.max(state.maxStep, 2);
+    goStep(2);
+    toast('✂️ 단계별 분할 모드 — 디자인을 고른 뒤 «다음»을 누르면 파트 1/' + sp.count + '부터 차례로 진행해요');
+  }
+  /* STEP 3에서 한 번에 생성(한도 초과)을 단계별 자동 분할 모드로 전환 */
+  function switchToStepMode() {
+    state.copyTab = 'step'; state.copyPart = 1; state.confirmCopy = null;
+    render();
+    toast('🪜 단계별로 하기(자동 분할)로 전환했어요 — 파트 1부터 차례로 진행해요');
   }
   function boundConcept(text, limit) {
     var t = String(text == null ? '' : text).replace(/\r/g, '');
@@ -386,6 +410,11 @@
   }
 
   function buildOneShotPrompt() {
+    var rawConcept = String(state.conceptText || '').replace(/\r/g, '');
+    /* 한도 초과 시에는 원문을 잘라 넣지 않는다 — 단계별 자동 분할로 안내한다. */
+    if (rawConcept.trim().length > ONESHOT_CHAR_LIMIT) {
+      return '[안내] 원문이 ' + rawConcept.trim().length.toLocaleString() + '자로 한 번에 생성 한도(' + ONESHOT_CHAR_LIMIT.toLocaleString() + '자)를 넘어요. 원문을 자르지 않기 위해 한 번에 생성은 사용할 수 없어요 — 단계별로 하기(자동 분할)로 진행해 주세요.';
+    }
     return [
       '[역할] 너는 고등학교 내신 영어 어법 검수 교사이자 학습 노트 설계자다. 아래 한 번의 답으로 3~6단계(1차 검토 → 노트 작성 → 2차 검토)를 모두 수행한다.',
       '',
@@ -397,7 +426,7 @@
       '',
       '[개념 원문]',
       '<<<원문',
-      boundConcept(state.conceptText || '', 18000),
+      rawConcept,
       '원문끝>>>',
       trapHintLines(trapHintsAll()).join('\n'),
       '',
@@ -720,6 +749,7 @@
     state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null; state.inspectOpen = {};
     state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
+    state.lnPreviewOpen = false;
     state.maxStep = Math.min(state.maxStep, 1);
     renderStepper();
   }
@@ -871,9 +901,16 @@
         ln.hidden = false;
         if (sp.split) {
           ln.className = 'long-note split';
-          ln.innerHTML = '<div class="ln-head"><span class="ln-tag">✂️ 긴 개념 자동 분할</span><b>' + raw.trim().length.toLocaleString() + '자 → ' + sp.count + '파트</b>' +
-            '<span class="ln-sub">기준 ' + sp.threshold.toLocaleString() + '자 초과 · 문단·소제목·문장 경계로 자동 분할</span></div>' +
-            '<div class="ln-parts">' + sp.parts.map(function (p) { return '<span class="ln-part" title="' + esc(p.head) + '"><b>파트 ' + p.index + '</b> ' + p.length.toLocaleString() + '자</span>'; }).join('') + '</div>' +
+          var openPrev = !!state.lnPreviewOpen;
+          ln.innerHTML = '<div class="ln-head"><span class="ln-tag">✂️ 긴 개념 자동 분할</span><b>총 ' + raw.trim().length.toLocaleString() + '자 → ' + sp.count + '파트</b>' +
+            '<span class="ln-sub">· 약 ' + sp.count + '개 파트로 자동 분할 가능 (단계별로 진행 권장) · 기준 ' + sp.threshold.toLocaleString() + '자 초과</span></div>' +
+            '<div class="ln-actions">' +
+              '<button type="button" class="btn primary small ln-start" data-split-start="1">1파트부터 단계별로 시작 →</button>' +
+              '<button type="button" class="btn ghost small ln-prev-btn" data-ln-preview="1" aria-expanded="' + (openPrev ? 'true' : 'false') + '" aria-controls="lnPreview">' + (openPrev ? '나뉜 파트 미리 보기 ▴' : '나뉜 파트 미리 보기 ▾') + '</button>' +
+            '</div>' +
+            '<ol class="ln-preview" id="lnPreview"' + (openPrev ? '' : ' hidden') + '>' + sp.parts.map(function (p) {
+              return '<li class="ln-part" title="' + esc(p.head) + '"><b>파트 ' + p.index + '</b> <span class="ln-part-meta">(' + p.length.toLocaleString() + '자)</span> · <span class="ln-part-head">' + esc(p.head) + '</span></li>';
+            }).join('') + '</ol>' +
             '<p class="ln-hint">📋 복붙 AI는 파트를 골라 1차 검토·노트 작성을 차례로 진행해요. 파트별 결과를 모두 붙여넣으면 하나의 노트로 자동 병합돼요.</p>';
         } else {
           ln.className = 'long-note single';
@@ -891,6 +928,14 @@
 
   /* ---------- STEP 2 ---------- */
   function renderStep2() {
+    var smn = $('#splitModeNote');
+    if (smn) {
+      var sp2 = conceptSplit();
+      if (sp2.split && state.mode === 'copy' && !state.sample && state.copyTab === 'step') {
+        smn.hidden = false;
+        smn.innerHTML = '<span class="smn-tag">✂️ 단계별 분할 모드</span><span><b>총 ' + sp2.length.toLocaleString() + '자 → ' + sp2.count + '파트</b> · «다음 · AI 1차 개념 검토 →»를 누르면 <b>파트 1/' + sp2.count + '</b>부터 차례로 진행해요.</span><button type="button" class="btn primary small" data-split-jump="1">3단계 · 파트 1부터 바로 시작 →</button>';
+      } else { smn.hidden = true; smn.innerHTML = ''; }
+    }
     var rec = designRecoNow();
     $$('#designGrid .design-card').forEach(function (c) {
       var on = c.dataset.design === state.design;
@@ -1358,6 +1403,7 @@
 
   function handleCopyClick(panel) {
     var p = COPY_PANELS[panel]; if (!p) return;
+    if (panel === 'one' && oneshotOverLimit()) { toast('⚠️ 18,000자 초과 — 원문을 자르지 않도록 단계별로 하기로 전환했어요'); switchToStepMode(); return; }
     var st = precopyStatus(p.kind);
     if (st.ready) {
       var hadConfirm = state.confirmCopy;
@@ -1374,6 +1420,7 @@
 
   function doCopyPanel(panel) {
     var p = COPY_PANELS[panel]; if (!p) return;
+    if (panel === 'one' && oneshotOverLimit()) { toast('⚠️ 18,000자 초과 — 원문을 자르지 않도록 단계별로 하기로 전환했어요'); switchToStepMode(); return; }
     state.confirmCopy = null;
     copyText(promptForPanel(panel), p.okMsg);
     render();
@@ -1399,6 +1446,7 @@
 
   function handleCopyOpen(panel, aiKey) {
     var p = COPY_PANELS[panel]; if (!p) return;
+    if (panel === 'one' && oneshotOverLimit()) { toast('⚠️ 18,000자 초과 — 원문을 자르지 않도록 단계별로 하기로 전환했어요'); switchToStepMode(); return; }
     var ai = (AI && AI.normAi(aiKey)) || aiKey;
     var st = precopyStatus(p.kind);
     if (!st.ready && state.confirmCopy !== panel) {
@@ -1516,11 +1564,31 @@
       }
     }
     var r1Part = activeCopyPart();
-    var pOne = buildOneShotPrompt(), pR1 = buildReview1Prompt(r1Part ? r1Part.text : null);
-    renderPrecopy('one', 'oneshot', pOne);
+    var overOne = sp3.split && state.mode === 'copy' && !state.sample && sp3.length > ONESHOT_CHAR_LIMIT;
+    var pOne = overOne ? '' : buildOneShotPrompt(), pR1 = buildReview1Prompt(r1Part ? r1Part.text : null);
+    var onePc = $('#pcOneShot'), oneTa = $('#pasteOneShot'), oneApply = $('#applyOneShot');
+    var oneField = oneTa ? oneTa.closest('.field') : null;
+    if (overOne) {
+      /* 한도 초과: 잘린 원샷 프롬프트를 만들지 않고, 경고와 단계별 전환 버튼만 보여 준다 */
+      if (onePc) { onePc.hidden = true; onePc.innerHTML = ''; }
+      if (oneField) oneField.hidden = true;
+    } else {
+      renderPrecopy('one', 'oneshot', pOne);
+      if (onePc) onePc.hidden = false;
+      if (oneField) oneField.hidden = false;
+      if (oneTa) oneTa.disabled = false;
+      if (oneApply) oneApply.disabled = false;
+    }
     renderPrecopy('r1', 'review1', pR1);
-    if ($('#s3OneWarn')) $('#s3OneWarn').innerHTML = (sp3.split && state.mode === 'copy' && !state.sample)
-      ? '<div class="long-warn">⚠️ 긴 개념(' + sp3.length.toLocaleString() + '자)은 한 번에 생성하면 AI 답이 길어져 잘릴 수 있어요. <b>🪜 단계별로 하기</b>에서 파트별로 나눠 진행하는 걸 추천해요. (한 번에 생성은 원문 18,000자까지만 들어가고, 잘린 부분은 프롬프트에 표시돼요)</div>' : '';
+    if ($('#s3OneWarn')) {
+      if (sp3.split && state.mode === 'copy' && !state.sample) {
+        if (overOne) {
+          $('#s3OneWarn').innerHTML = '<div class="long-warn danger">⚠️ 긴 개념(' + sp3.length.toLocaleString() + '자)은 <b>한 번에 생성</b> 한도(' + ONESHOT_CHAR_LIMIT.toLocaleString() + '자)를 넘어 원문이 잘릴 수 있어요. 원문을 자르지 않고 처리하려면 <b>🪜 단계별로 하기</b>로 자동 ' + sp3.count + '파트 분할해 진행해 주세요. <button type="button" class="btn primary small" data-force-stepmode="1">🪜 단계별로 하기로 전환 →</button></div>';
+        } else {
+          $('#s3OneWarn').innerHTML = '<div class="long-warn">⚠️ 긴 개념(' + sp3.length.toLocaleString() + '자)은 한 번에 생성하면 AI 답이 길어져 잘릴 수 있어요. <b>🪜 단계별로 하기</b>에서 파트별로 나눠 진행하는 걸 추천해요. (한 번에 생성에는 원문 18,000자까지 그대로 들어가요) <button type="button" class="btn ghost small" data-force-stepmode="1">🪜 단계별로 하기로 전환 →</button></div>';
+        }
+      } else $('#s3OneWarn').innerHTML = '';
+    }
     renderPartBar('review1');
     $('#copyTabOne').classList.toggle('on', state.copyTab === 'one');
     $('#copyTabStep').classList.toggle('on', state.copyTab === 'step');
@@ -1970,9 +2038,9 @@
     if (i >= 0) state.library[i] = entry; else state.library.unshift(entry);
     if (state.library.length > 24) state.library.length = 24;
     state.currentId = id;
-    persistLibrary();
+    var savedOk = persistLibrary();
     if ($('#step7').classList.contains('active')) $('#saveLibBtn').textContent = '💾 보관함에 업데이트';
-    if (!silent) toast('💾 보관함에 저장했어요 (' + state.library.length + '개)');
+    if (!silent && savedOk) toast('💾 보관함에 저장했어요 (' + state.library.length + '개)');
   }
 
   var confirmDelId = null;
@@ -2096,6 +2164,7 @@
      복붙 JSON 적용 핸들러
      ============================================================ */
   function applyOneShot() {
+    if (oneshotOverLimit()) { toast('⚠️ 18,000자 초과 — 원문을 자르지 않도록 단계별로 하기로 전환했어요'); switchToStepMode(); return; }
     var el = $('#errOneShot'); clearJsonError(el);
     var parsed = tryParseJson($('#pasteOneShot').value);
     if (!parsed.ok) return showParseFailure(el, parsed, 'pasteOneShot');
@@ -2228,6 +2297,169 @@
   }
 
   /* ============================================================
+     STEP 1 · PDF 직접 불러오기 (pdf_import.js · 브라우저 안 로컬)
+     ============================================================ */
+  var pdfUi = { file: null, info: null, busy: false, job: 0, mode: 'append' };
+
+  function showPdfNotice(msg, kind) {
+    var box = $('#pdfNotice'); if (!box) return;
+    if (!msg) { box.hidden = true; box.textContent = ''; return; }
+    box.className = 'pdf-msg ' + (kind === 'err' ? 'err' : 'warn');
+    box.textContent = msg;
+    box.hidden = false;
+  }
+  function showPdfError(msg, retry) {
+    var box = $('#pdfErrorBox'); if (!box) return;
+    box.innerHTML = esc(msg) + (retry ? ' <button type="button" class="btn soft small" data-pdf-retry="1">다시 시도</button>' : '');
+    box.hidden = false;
+  }
+  function hidePdfError() { var b = $('#pdfErrorBox'); if (b) { b.hidden = true; b.innerHTML = ''; } }
+
+  function openPdfModal() {
+    closeGuide(); closeLibrary();
+    var m = $('#pdfImportModal'); if (!m) return;
+    m.hidden = false;
+    var c = $('#pdfCard'); if (c && c.focus) { try { c.focus({ preventScroll: true }); } catch (e) { c.focus(); } }
+  }
+  function closePdfModalNow() {
+    var m = $('#pdfImportModal'); if (m) m.hidden = true;
+    pdfUi.file = null; pdfUi.info = null; pdfUi.busy = false; pdfUi.job++;
+  }
+  function requestClosePdfModal() {
+    if (pdfUi.busy) return;
+    closePdfModalNow();
+  }
+
+  function onPdfPicked(e) {
+    var f = e.target.files && e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    if (!/\.pdf$/i.test(f.name || '') && f.type !== 'application/pdf') { toast('⚠ PDF 파일(.pdf)만 불러올 수 있어요'); return; }
+    beginPdfOpen(f);
+  }
+
+  function beginPdfOpen(f) {
+    if (!window.PdfImport) { toast('PDF 읽기 기능을 불러오지 못했어요 — 페이지를 새로고침해 주세요'); return; }
+    pdfUi.file = f; pdfUi.info = null; pdfUi.busy = true; pdfUi.mode = 'append';
+    if ($('#pdfImportModal').hidden) openPdfModal();
+    $('#pdfName').textContent = f.name || 'PDF';
+    $('#pdfMeta').textContent = 'PDF 여는 중…';
+    $('#pdfLoadingTxt').textContent = 'PDF 여는 중…';
+    $('#pdfLoading').hidden = false;
+    $('#pdfReady').hidden = true;
+    hidePdfError(); showPdfNotice('');
+    var myJob = ++pdfUi.job;
+    PdfImport.openPdf(f).then(function (info) {
+      if (myJob !== pdfUi.job) return;
+      pdfUi.info = info; pdfUi.busy = false;
+      renderPdfReady(info);
+    }, function (err) {
+      if (myJob !== pdfUi.job) return;
+      pdfUi.busy = false;
+      $('#pdfLoading').hidden = true;
+      $('#pdfMeta').textContent = 'PDF를 열지 못했어요';
+      var msg = (err && (err.userMessage || err.message)) || 'PDF를 읽지 못했어요 — 다시 시도해 주세요.';
+      showPdfError(msg, !!(err && err.code === 'engine'));
+      toast('⚠ ' + msg);
+    });
+  }
+
+  function renderPdfReady(info) {
+    $('#pdfLoading').hidden = true;
+    hidePdfError(); showPdfNotice('');
+    $('#pdfMeta').textContent = '총 ' + info.numPages + '쪽 · ' + PdfImport.formatSize(info.fileSize) + ' · 브라우저 안에서만 읽어요';
+    $('#pdfTotalLbl').textContent = '/ 총 ' + info.numPages + '쪽';
+    var sEl = $('#pdfStart'), eEl = $('#pdfEnd');
+    sEl.max = String(info.numPages); eEl.max = String(info.numPages);
+    var defEnd = info.numPages > 20 ? 5 : info.numPages;
+    sEl.value = '1'; eEl.value = String(defEnd);
+    var hint = $('#pdfRangeHint'), quick = $('#pdfQuick');
+    if (info.numPages > 20) {
+      hint.textContent = '20쪽이 넘는 긴 PDF예요 — 기본으로 1~5쪽을 골라 두었어요. 쪽 범위는 자유롭게 바꿀 수 있고, 읽는 동안 쪽마다 진행률이 표시돼요.';
+      quick.innerHTML = '<button type="button" class="pdf-q" data-pdf-quick="1-5">1~5쪽</button><button type="button" class="pdf-q" data-pdf-quick="all">전체 (1~' + info.numPages + '쪽)</button>';
+    } else {
+      hint.textContent = '기본은 전체 쪽이에요. 일부 쪽만 골라 불러와도 돼요.';
+      quick.innerHTML = '<button type="button" class="pdf-q" data-pdf-quick="all">전체 (1~' + info.numPages + '쪽)</button>';
+    }
+    var hasExisting = !!String(state.conceptText || '').trim();
+    $('#pdfModeRow').hidden = !hasExisting;
+    pdfUi.mode = 'append';
+    $$('#pdfImportModal [data-pdf-mode]').forEach(function (b) { b.classList.toggle('on', b.dataset.pdfMode === 'append'); });
+    $('#pdfProgress').hidden = true;
+    $('#pdfBarFill').style.width = '0%';
+    $('#pdfRun').disabled = false; $('#pdfCancel').disabled = false;
+    sEl.disabled = false; eEl.disabled = false;
+    $('#pdfReady').hidden = false;
+  }
+
+  function runPdfExtract() {
+    if (pdfUi.busy || !pdfUi.info) return;
+    var info = pdfUi.info;
+    var s = parseInt($('#pdfStart').value, 10), en = parseInt($('#pdfEnd').value, 10);
+    hidePdfError(); showPdfNotice('');
+    if (!isFinite(s) || !isFinite(en)) { showPdfNotice('시작 쪽과 끝 쪽을 숫자로 입력해 주세요.', 'err'); return; }
+    if (s < 1 || en < 1 || s > info.numPages || en > info.numPages) { showPdfNotice('쪽 범위는 1 ~ ' + info.numPages + ' 사이로 입력해 주세요.', 'err'); return; }
+    if (s > en) { showPdfNotice('시작 쪽(' + s + ')이 끝 쪽(' + en + ')보다 클 수 없어요.', 'err'); return; }
+    pdfUi.busy = true;
+    var myJob = pdfUi.job;
+    $('#pdfRun').disabled = true; $('#pdfCancel').disabled = true;
+    $('#pdfStart').disabled = true; $('#pdfEnd').disabled = true;
+    $('#pdfProgress').hidden = false;
+    $('#pdfBarFill').style.width = '0%';
+    $('#pdfProgressTxt').textContent = s + ' / ' + info.numPages + '쪽 읽는 중...';
+    PdfImport.extractRange(info.pdf, s, en, function (pr) {
+      if (myJob !== pdfUi.job) return;
+      $('#pdfProgressTxt').textContent = pr.page + ' / ' + info.numPages + '쪽 읽는 중...';
+      $('#pdfBarFill').style.width = Math.round((pr.index / Math.max(1, pr.total)) * 100) + '%';
+    }).then(function (res) {
+      if (myJob !== pdfUi.job) return;
+      pdfUi.busy = false;
+      $('#pdfRun').disabled = false; $('#pdfCancel').disabled = false;
+      $('#pdfStart').disabled = false; $('#pdfEnd').disabled = false;
+      $('#pdfProgress').hidden = true;
+      if (!res || res.length < 30) {
+        showPdfNotice('이미지로 된 스캔본 PDF라 글자를 직접 읽지 못했어요. ChatGPT·Claude에 올려 텍스트로 바꾼 뒤 붙여넣어 주세요.', 'warn');
+        return;
+      }
+      applyPdfText(res, s, en);
+    }, function (err) {
+      if (myJob !== pdfUi.job) return;
+      pdfUi.busy = false;
+      $('#pdfRun').disabled = false; $('#pdfCancel').disabled = false;
+      $('#pdfStart').disabled = false; $('#pdfEnd').disabled = false;
+      $('#pdfProgress').hidden = true;
+      showPdfNotice((err && (err.userMessage || err.message)) || 'PDF를 읽지 못했어요 — 다시 시도해 주세요.', 'err');
+    });
+  }
+
+  function applyPdfText(res, s, en) {
+    var info = pdfUi.info;
+    if (!info) return;
+    var extracted = String(res.text || '').replace(/^\uFEFF/, '').trim();
+    var existing = String(state.conceptText || '');
+    var append = pdfUi.mode === 'append' && !!existing.trim();
+    var nextText = append ? (existing.replace(/\s+$/, '') + '\n\n' + extracted) : extracted;
+    var baseName = String(info.fileName || '').replace(/\.pdf$/i, '').trim();
+    if (!String(state.unit || '').trim() && baseName) {
+      state.unit = baseName.slice(0, 80);
+      $('#unitInput').value = state.unit;
+    }
+    state.conceptText = nextText;
+    state.sample = false;
+    resetFromConcept();
+    $('#conceptInput').value = state.conceptText;
+    var rangeLabel = s === en ? (s + '쪽') : (s + '~' + en + '쪽');
+    $('#txtName').textContent = (info.fileName || 'PDF') + ' · ' + rangeLabel + (append ? ' 이어 붙임' : ' 불러옴');
+    updateCount();
+    render();
+    closePdfModalNow();
+    var sp = conceptSplit();
+    var msg = '📄 ' + rangeLabel + ' · ' + extracted.length.toLocaleString() + '자 불러왔어요' + (append ? ' (기존 글 뒤에 이어 붙임)' : '');
+    if (sp.split) msg += ' — ' + sp.count + '파트로 자동 분할돼요';
+    toast(msg);
+    try { var ln = $('#longNote'); if (ln && !ln.hidden && ln.scrollIntoView) ln.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+
+  /* ============================================================
      이벤트 연결
      ============================================================ */
   function bindEvents() {
@@ -2245,6 +2477,7 @@
     $('#guideDone').addEventListener('click', closeGuide);
     $('#guideModal').addEventListener('click', function (e) { if (e.target.dataset.close) closeGuide(); });
     document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && $('#pdfImportModal') && !$('#pdfImportModal').hidden) { requestClosePdfModal(); return; }
       if (e.key === 'Escape' && !$('#guideModal').hidden) { closeGuide(); return; }
       if (e.key === 'Escape' && !$('#libModal').hidden) { closeLibrary(); return; }
       if (e.altKey && (e.code === 'KeyI' || e.key === 'i' || e.key === 'I')) {
@@ -2278,6 +2511,34 @@
       };
       reader.onerror = function () { toast('파일을 읽지 못했어요'); };
       reader.readAsText(f, 'utf-8');
+    });
+    /* STEP 1 · PDF 직접 불러오기 모달 */
+    $('#pdfFile').addEventListener('change', onPdfPicked);
+    $('#pdfImportModal').addEventListener('click', function (e) {
+      var t = e.target;
+      if (!t || !t.closest) return;
+      if (t.dataset && t.dataset.pdfClose) { requestClosePdfModal(); return; }
+      if (t.closest('#pdfClose') || t.closest('#pdfCancel')) { requestClosePdfModal(); return; }
+      var q = t.closest('[data-pdf-quick]');
+      if (q && pdfUi.info) {
+        var v = q.dataset.pdfQuick;
+        if (v === 'all') { $('#pdfStart').value = '1'; $('#pdfEnd').value = String(pdfUi.info.numPages); }
+        else { var pr = String(v || '').split('-'); if (pr.length === 2) { $('#pdfStart').value = pr[0]; $('#pdfEnd').value = pr[1]; } }
+        showPdfNotice('');
+        return;
+      }
+      var md = t.closest('[data-pdf-mode]');
+      if (md) {
+        pdfUi.mode = md.dataset.pdfMode === 'replace' ? 'replace' : 'append';
+        $$('#pdfImportModal [data-pdf-mode]').forEach(function (b) { b.classList.toggle('on', b.dataset.pdfMode === pdfUi.mode); });
+        return;
+      }
+      if (t.closest('#pdfRun')) { runPdfExtract(); return; }
+      if (t.closest('[data-pdf-retry]')) { hidePdfError(); if (pdfUi.file) beginPdfOpen(pdfUi.file); return; }
+    });
+    ['#pdfStart', '#pdfEnd'].forEach(function (sel) {
+      var inp = $(sel); if (!inp) return;
+      inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); runPdfExtract(); } });
     });
     $('#clearInputBtn').addEventListener('click', function () {
       state.conceptText = ''; $('#conceptInput').value = ''; $('#txtName').textContent = ''; updateCount(); onConceptEdited(); renderTrapAndLong();
@@ -2397,6 +2658,14 @@
 
     /* 동적 버튼 (복사 전 확인 카드 · 안내 카드 · 보관함 · 함정 체크 · 파트 선택 · 패치 되돌리기) */
     document.addEventListener('click', function (e) {
+      var lnPrev = e.target.closest('[data-ln-preview]');
+      if (lnPrev) { state.lnPreviewOpen = !state.lnPreviewOpen; renderTrapAndLong(); return; }
+      var splitStart = e.target.closest('[data-split-start]');
+      if (splitStart) { startSplitFlow(); return; }
+      var splitJump = e.target.closest('[data-split-jump]');
+      if (splitJump) { state.copyTab = 'step'; state.copyPart = 1; state.confirmCopy = null; state.maxStep = Math.max(state.maxStep, 3); goStep(3); return; }
+      var forceStep = e.target.closest('[data-force-stepmode]');
+      if (forceStep) { switchToStepMode(); return; }
       var trTog = e.target.closest('#trapToggle');
       if (trTog) { state.trapOpen = !state.trapOpen; renderTrapAndLong(); return; }
       var trAll = e.target.closest('[data-trap-all]');
@@ -2473,6 +2742,7 @@
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {}; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.s5Folded = false; state.s5Reopen = false;
     state.trapFindings = []; state.trapPick = {};
+    state.lnPreviewOpen = false;
     state.unit = ''; state.conceptText = '';
     $('#unitInput').value = ''; $('#conceptInput').value = ''; $('#txtName').textContent = '';
     updateCount(); renderTrapAndLong(); render(); window.scrollTo(0, 0);
@@ -2503,7 +2773,8 @@
       tryParseJson: tryParseJson, normalizeReview1: normalizeReview1, normalizeNote: normalizeNote, normalizeReview2: normalizeReview2,
       buildSheet: NoteRender.buildSheet, inspectPrompt: inspectPrompt, precopyStatus: precopyStatus,
       buildReview1Prompt: buildReview1Prompt, buildGeneratePrompt: buildGeneratePrompt, buildReview2Prompt: buildReview2Prompt, buildOneShotPrompt: buildOneShotPrompt,
-      conceptSplit: conceptSplit, activeCopyPart: activeCopyPart, trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
+      conceptSplit: conceptSplit, activeCopyPart: activeCopyPart, ONESHOT_CHAR_LIMIT: ONESHOT_CHAR_LIMIT, oneshotOverLimit: oneshotOverLimit, startSplitFlow: startSplitFlow, switchToStepMode: switchToStepMode,
+      trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
       commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
       designRecoNow: designRecoNow, renderDesignReco: renderDesignReco, selectDesignReco: selectDesignReco,
       recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
