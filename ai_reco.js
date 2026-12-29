@@ -4,6 +4,8 @@
        step: 'review1' | 'generate' | 'review2' | 'oneshot'
        → { primary:'claude'|'chatgpt', label, reason, tip, length, sentences, paragraphs,
             trapCount, trapCategories, keywords, long, parts, step }
+       · oneshot은 6가지 신호(분량·함정·킬러 문법·구조 밀도·디자인 복잡도·영어 비중)를
+         점수화해 승리 요인과 (Claude N : ChatGPT M) 점수를 reason에 담는다.
    · buildContinuePrompt(partialText) — AI 답변이 중간에 끊겼을 때 "이어서 써 줘" 1줄 프롬프트
    · diagnoseJson(raw, errMessage) / looksTruncated(raw, errMessage) — JSON 실패 진단
    · aiTargetUrl('chatgpt'|'claude'), AI_LABELS, aiLabel()
@@ -30,6 +32,7 @@
     { key: 'relative', label: '관계대명사', re: /관계대명사|관계부사|관계사\b/ },
     { key: 'whatthat', label: 'what/that', re: /\bwhat\b[^\n]{0,24}\bthat\b|what\s*[·\/와과]\s*that|관계대명사\s*what/i },
     { key: 'passive', label: '수동태', re: /수동태|\b(?:is|are|was|were|be|been|being)\s+(?:made|given|told|asked|seen|known|written|built|used|called|held|kept)\b/i },
+    { key: 'intransitive', label: '자동사', re: /자동사/ },
     { key: 'tense', label: '시제', re: /시제|현재완료|과거완료|대과거|미래완료|현재진행/ },
     { key: 'comparison', label: '비교', re: /비교급|최상급|원급\s*비교|\bas\s+\w+\s+as\b|\bmore\s+\w+\s+than\b/i },
     { key: 'with', label: 'with + O', re: /\bwith\s*\+\s*(?:O|목적어)|\bwith\s+(?:his|her|my|your|their|our|the)\s+\w+\s+\w+(?:ing|ed)\b/i },
@@ -68,6 +71,26 @@
     }
     return out;
   }
+
+  /* 원샷 점수화 보조 — 구조/정리 밀도(예문 줄·번호 목록·대조 표현)와 영문자 비중 */
+  function structureStats(text) {
+    var t = String(text || '');
+    var exampleCount = (t.match(/예\s*\)|예\s*:|e\.g\.|\bex\./gi) || []).length;
+    var listCount = (t.match(/(^|\n)\s*(?:\d+[.)]|[①-⑳]|[-•*·])\s+/g) || []).length;
+    var vsCount = (t.match(/\bvs\.?(?=\s|$)|대조|반면|차이|구별|달리|비교|↔/gi) || []).length;
+    return { exampleCount: exampleCount, listCount: listCount, vsCount: vsCount, total: exampleCount + listCount + vsCount };
+  }
+
+  function engLetterRatio(text) {
+    var t = String(text || '');
+    var nonWs = t.replace(/\s+/g, '');
+    if (!nonWs.length) return 0;
+    var letters = (t.match(/[A-Za-z]/g) || []).length;
+    return letters / nonWs.length;
+  }
+
+  /* 구획·칸 구조가 촘촘한 디자인 — 원샷에서 ChatGPT 구조화 안정성 가점 */
+  var ONESHOT_DESIGN_TAGS = { infographic: '인포그래픽', flowchart: '플로차트', cornell: '코넬', cheat: '치트시트' };
 
   /* traps: findings 배열 | { findings:[...] } | number | null(→ TrapCheck로 계산) */
   function trapInfo(traps, text) {
@@ -131,12 +154,71 @@
     }
 
     if (step === 'oneshot') {
-      /* 원샷: 1차 검토 + 노트 + 2차 검토를 한 JSON으로 → 기본 ChatGPT */
-      out.primary = 'chatgpt'; out.label = 'ChatGPT';
-      out.reason = '1차 검토·노트·2차 검토를 한 번에 받는 긴 JSON이라 안 끊기고 긴 구조 출력이 안정적인 ChatGPT가 유리해요.';
-      if (trapCount >= 1 || long) {
-        out.tip = (trapCount >= 1 ? '함정 ' + trapCount + '곳' : '') + (trapCount >= 1 && long ? ' · ' : '') + (long ? len.toLocaleString() + '자' : '') +
-          (trapCount >= 1 || long ? ' — ' : '') + '더 정확하게 하려면 “🪜 단계별로 하기”에서 1차 검토를 Claude로 먼저 거쳐 보세요.';
+      /* 원샷(1차 검토 + 노트 + 2차 검토를 한 JSON으로) — 6가지 신호를 점수화해 동적 추천
+         ① 분량 ② 사전 체크 함정 ③ 킬러 문법 키워드 ④ 구조/정리 밀도(예문·목록·대조)
+         ⑤ 선택 디자인 복잡도(ctx.design) ⑥ 영어 예문 비중 */
+      var sf = structureStats(text);
+      var engRatio = engLetterRatio(text);
+      var engPct = Math.round(engRatio * 100);
+      var designKey = String(ctx.design || '').toLowerCase();
+      var designTag = ONESHOT_DESIGN_TAGS[designKey] || '';
+      var claudeScore = 0, chatgptScore = 0;
+      var cFactors = [], gFactors = [];
+      var addScore = function (who, pts, tag, pri) {
+        if (!pts) return;
+        var f = { pts: pts, tag: tag, pri: pri };
+        if (who === 'claude') { claudeScore += pts; cFactors.push(f); }
+        else { chatgptScore += pts; gFactors.push(f); }
+      };
+      /* ① 분량 */
+      if (len >= 2500) addScore('chatgpt', 4, '장문 ' + len.toLocaleString() + '자', 1);
+      else if (len >= 1800) addScore('chatgpt', 3, '긴 글 ' + len.toLocaleString() + '자', 1);
+      else if (len >= 1000) addScore('chatgpt', 1, '분량 ' + len.toLocaleString() + '자', 1);
+      else if (len < 800) addScore('claude', 1, '짧은 글 ' + len.toLocaleString() + '자', 4);
+      /* ② 사전 체크 함정 개수 */
+      if (trapCount >= 5) addScore('claude', 4, '함정 ' + trapCount + '곳', 1);
+      else if (trapCount >= 3) addScore('claude', 3, '함정 ' + trapCount + '곳', 1);
+      else if (trapCount >= 1) addScore('claude', 2, '함정 ' + trapCount + '곳', 1);
+      else addScore('chatgpt', 1, '함정 0곳', 4);
+      /* ③ 킬러 문법 키워드 수 */
+      if (kws.length >= 4) addScore('claude', 3, '킬러 문법 ' + kws.length + '종', 2);
+      else if (kws.length >= 2) addScore('claude', 2, '킬러 문법 ' + kws.length + '종', 2);
+      else if (kws.length === 1) addScore('claude', 1, '킬러 문법 1종', 2);
+      /* ④ 구조/정리 밀도 — 예문 줄 + 번호 목록 + 대조 표현 */
+      if (sf.total >= 10) addScore('chatgpt', 2, '대조/목록 ' + sf.total + '개', 2);
+      else if (sf.total >= 6) addScore('chatgpt', 1, '대조/목록 ' + sf.total + '개', 2);
+      /* ⑤ 선택한 디자인 복잡도 */
+      if (designTag) addScore('chatgpt', 1, designTag + ' 구조', 3);
+      /* ⑥ 영어 예문 비중 */
+      if (engRatio >= 0.35) addScore('claude', 2, '영어 예문 ' + engPct + '%', 3);
+      else if (engRatio >= 0.22) addScore('claude', 1, '영어 예문 ' + engPct + '%', 3);
+
+      var tie = claudeScore === chatgptScore;
+      var winner;
+      if (!tie) winner = claudeScore > chatgptScore ? 'claude' : 'chatgpt';
+      else winner = trapCount >= 1 ? 'claude' : 'chatgpt';
+      var factors = (winner === 'claude' ? cFactors : gFactors).slice().sort(function (a, b) {
+        return (b.pts - a.pts) || (a.pri - b.pri);
+      }).slice(0, 3);
+      var tags = factors.map(function (f) { return f.tag; }).join(' · ');
+      var phrase = winner === 'claude' ? '오류·문맥 검출이 강한 Claude 우세' : '안 끊기고 정리 안정적인 ChatGPT 우세';
+      var tally = winner === 'claude'
+        ? 'Claude ' + claudeScore + ' : ChatGPT ' + chatgptScore
+        : 'ChatGPT ' + chatgptScore + ' : Claude ' + claudeScore;
+      out.primary = winner;
+      out.label = AI_LABELS[winner];
+      out.reason = (tags ? tags + ' → ' : '') + phrase + ' (' + tally +
+        (tie ? ' · 동점 → ' + (winner === 'claude' ? '함정 우선 Claude' : 'ChatGPT') : '') + ')';
+      out.scores = { claude: claudeScore, chatgpt: chatgptScore };
+      out.factors = factors.map(function (f) { return f.tag; });
+      out.signals = {
+        structure: sf, engRatio: engRatio, engPercent: engPct,
+        design: designKey, designComplex: !!designTag, tie: tie
+      };
+      if (winner === 'chatgpt' && trapCount >= 2) {
+        out.tip = '함정 ' + trapCount + '곳이 감지됐으니 꼼꼼한 단계별 검토(Claude)도 추천해요.';
+      } else if (winner === 'claude' && len >= 1800) {
+        out.tip = '원문이 ' + len.toLocaleString() + '자로 길어 답이 끊길 수 있어요 — 끊기면 “이어 쓰기”로 이어 받거나 “🪜 단계별로 하기”를 추천해요.';
       }
       return out;
     }
@@ -281,7 +363,9 @@
   var api = {
     AI_TARGETS: AI_TARGETS, AI_LABELS: AI_LABELS, KEYWORDS: KEYWORDS,
     LONG_CHARS: LONG_CHARS, HEAVY_TRAPS: HEAVY_TRAPS,
+    ONESHOT_DESIGN_TAGS: ONESHOT_DESIGN_TAGS,
     recommendAI: recommendAI, recommendCombo: recommendCombo,
+    structureStats: structureStats, engLetterRatio: engLetterRatio,
     aiTargetUrl: aiTargetUrl, aiLabel: aiLabel, normAi: normAi,
     buildContinuePrompt: buildContinuePrompt,
     diagnoseJson: diagnoseJson, looksTruncated: looksTruncated, scanDepth: scanDepth

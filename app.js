@@ -1197,7 +1197,7 @@
   }
   function recoFor(kind) {
     if (!AI) return { primary: 'claude', label: 'Claude', reason: '', tip: '', keywords: [], trapCount: 0, length: 0, long: false, parts: 1 };
-    return AI.recommendAI(kind, recoConceptFor(kind), null, { skippedReview1: !state.review1 });
+    return AI.recommendAI(kind, recoConceptFor(kind), null, { skippedReview1: !state.review1, design: state.design });
   }
 
   function precopyHtml(kind, panel, promptText) {
