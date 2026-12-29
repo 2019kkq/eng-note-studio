@@ -6,7 +6,15 @@
    · 모델: process.env.GEMINI_MODEL || "gemini-helium" → 실패하면 자동으로 예비 모델로 전환
        기본 순서: gemini-helium → gemini-4-hydrogen → gemini-3.8-flash
        (GEMINI_MODEL 이 설정돼 있으면 그 모델을 먼저, 그다음 예비 모델들을 중복 없이 시도)
-       · 429·5xx·'high demand'·overloaded·timeout·not found/unsupported 이면 다음 모델로 넘어갑니다.
+       · 시간차 병렬 경주(Staggered Hedge Race):
+           - t=0 1순위 단독 출발(빠르면 여기서 끝 → 무료 한도 1회만 사용).
+           - 1순위가 429·5xx·'high demand'·overloaded·timeout·not found/unsupported 처럼
+             retryable 오류로 일찍 실패하면 기다리지 않고 즉시 다음 모델을 출발시킵니다.
+           - 1순위가 아직 응답 중이면 HEDGE_DELAY_MS 뒤에 1순위를 끊지 않고 다음 모델을 병렬 출발.
+           - 2×HEDGE_DELAY_MS 뒤에는 3순위(gemini-3.8-flash)까지 병렬 출발하므로,
+             앞 모델들이 느릴 때도 세 번째 모델이 SKIPPED_NO_TIME 으로 건너뛰어지지 않습니다.
+           - 승자는 HTTP 200이 아니라 extractJson + validateStep 검증까지 통과한 첫 번째 유효 응답.
+             승자가 정해지면 나머지 진행 중인 시도는 AbortController.abort() 로 즉시 끊습니다.
        · 시도마다 AbortController 타임아웃을 두어, 한 모델이 멈춰도 Vercel 60초 안에
          예비 모델이 이어서 답할 수 있게 합니다 (전체 예산 57초).
    · thinking(추론) 설정: 정확도를 위해 추론을 끄지 않고 thinkingLevel 을 명시합니다.
@@ -34,8 +42,14 @@ var MAX_IMAGES = 4;
 var MAX_IMAGE_B64 = 3600000;
 /* Vercel maxDuration 60초 안에서 JSON 응답을 끝까지 돌려주기 위한 시간 예산 */
 var TOTAL_BUDGET_MS = 57000;
+var DEADLINE_MARGIN_MS = 500;
 var ATTEMPT_TIMEOUT_MS = { review1: 25000, review2: 25000, generate: 28000 };
 var MIN_ATTEMPT_MS = 8000;
+/* 시간차 병렬 경주(Staggered Hedge Race) 시차 간격(ms).
+   t=0 1순위 → 시차 간격마다 다음 모델을 '앞 모델을 끊지 않고' 병렬 출발.
+   기본값이면 review1/review2 는 0s·10s·20s, generate 는 0s·12s·24s 에 세 모델이 모두 출발한다. */
+var HEDGE_DELAY_MS = { review1: 10000, review2: 10000, generate: 12000 };
+var API_VERSION = 'hedge-race-1';
 /* 정확도 우선: 추론은 끄지 않는다(minimal/끄기 안 씀).
    실측(2026-12-29 03:09 KST): MEDIUM 은 814자 1차 검토에서 helium·hydrogen 모두 25초 시도 타임아웃.
    LOW 는 추론을 켠 채로 속도를 확보하는 단계 — 기본값 HIGH/중간값 MEDIUM 보다 가볍지만 여전히 thinking 모드. */
@@ -60,6 +74,13 @@ function resolveThinkingLevel(step, override) {
   var v = String(override || (typeof process !== 'undefined' && process.env && process.env.GEMINI_THINKING_LEVEL) || '').trim().toUpperCase();
   if (v && VALID_THINKING_LEVELS.indexOf(v) >= 0) return v;
   return THINKING_LEVELS[step] || 'LOW';
+}
+
+/* 시차 간격: 인자(테스트용) → 환경변수 GEMINI_HEDGE_DELAY_MS → 단계별 기본값 순으로 정한다. */
+function resolveHedgeDelay(step, override) {
+  var raw = override != null ? override : (typeof process !== 'undefined' && process.env && process.env.GEMINI_HEDGE_DELAY_MS);
+  if (raw != null && raw !== '' && isFinite(Number(raw)) && Number(raw) >= 0) return Number(raw);
+  return HEDGE_DELAY_MS[step] != null ? HEDGE_DELAY_MS[step] : 10000;
 }
 
 var SYSTEM = '너는 대한민국 고등학교 내신 영어 어법·문법 전문가이자 학습 노트 설계자다. 반드시 설명 문장이나 마크다운 코드펜스 없이, 요청한 스키마에 맞는 유효한 JSON 객체 하나만 출력한다.';
@@ -458,6 +479,20 @@ async function callGemini(apiKey, model, plan, retryNote, opts) {
   };
   var ctrl = new AbortController();
   var timedOut = false;
+  /* 경주(hedge race)에서 다른 모델이 먼저 유효한 답을 주면 바깥 AbortController 로 이 시도를 즉시 끊는다. */
+  var outer = opts.signal || null;
+  var onOuterAbort = null;
+  if (outer) {
+    if (outer.aborted) ctrl.abort();
+    else if (outer.addEventListener) {
+      onOuterAbort = function () { ctrl.abort(); };
+      outer.addEventListener('abort', onOuterAbort, { once: true });
+    }
+  }
+  function detachOuter() {
+    if (outer && onOuterAbort && outer.removeEventListener) { try { outer.removeEventListener('abort', onOuterAbort); } catch (e) {} }
+    onOuterAbort = null;
+  }
   var timer = setTimeout(function () { timedOut = true; ctrl.abort(); }, timeoutMs);
   var startedAt = Date.now();
   var resp = null, rawText = '';
@@ -466,6 +501,7 @@ async function callGemini(apiKey, model, plan, retryNote, opts) {
     rawText = await resp.text();
   } catch (e) {
     clearTimeout(timer);
+    detachOuter();
     var isAbort = timedOut || (e && (e.name === 'AbortError' || e.code === 'ABORT_ERR'));
     var ne = makeErr(
       isAbort ? '모델(' + model + ') 응답이 ' + Math.round(timeoutMs / 1000) + '초 안에 오지 않아 시간 초과했어요.' : '모델(' + model + ') 서버에 연결하지 못했어요.',
@@ -473,6 +509,7 @@ async function callGemini(apiKey, model, plan, retryNote, opts) {
     return { ok: false, error: ne, thinkingUsed: null };
   }
   clearTimeout(timer);
+  detachOuter();
   var elapsed = Date.now() - startedAt;
   var thinkingUsed = thinkingLevel ? thinkingLevel : 'default';
   var json = null; try { json = JSON.parse(rawText); } catch (e) {}
@@ -555,82 +592,210 @@ function validateStep(step, parsed) {
   return { ok: true, data: data };
 }
 
-/* ---------------- 모델 체인 실행: 실패하면 다음 모델로 자동 전환 ---------------- */
+/* ---------------- 모델 체인 실행: 시간차 병렬 경주(Staggered Hedge Race) ----------------
+   t=0 1순위 단독 출발 →
+     (a) retryable 오류(429/5xx/high demand/not found/timeout 등)면 기다리지 않고 즉시 다음 모델 출발.
+     (b) 앞 모델이 아직 응답 중이면 hedgeDelay 마다 다음 모델을 '앞 모델을 끊지 않고' 병렬 출발
+         (기본값이면 2×hedgeDelay 에 3순위까지 출발 → 세 번째 모델이 항상 실행 기회를 얻는다).
+   승자는 HTTP 200이 아니라 extractJson + validateStep 검증까지 통과한 첫 번째 유효 응답이며,
+   승자가 정해지면 나머지 진행 중인 시도는 AbortController.abort() 로 즉시 끊는다. */
 async function generateValid(apiKey, chain, step, plan, opts) {
   opts = opts || {};
+  chain = (Array.isArray(chain) && chain.length) ? chain.slice() : buildModelChain();
   var budgetMs = opts.totalBudgetMs || TOTAL_BUDGET_MS;
   var attemptCap = opts.attemptCapMs || ATTEMPT_TIMEOUT_MS[step] || 25000;
   var minAttempt = opts.minAttemptMs != null ? opts.minAttemptMs : MIN_ATTEMPT_MS;
   var baseLevel = resolveThinkingLevel(step, opts.thinkingLevel);
   var startedAt = Date.now();
-  var attempts = [];
-  var lastErr = null;
-  var noThinking = {};
-  function remaining() { return budgetMs - (Date.now() - startedAt); }
+  /* 전체 예산 안에서 JSON 응답까지 끝내기 위한 전역 마감 시각 (시도별 타임아웃도 이 안에서 자른다) */
+  var deadline = startedAt + budgetMs - DEADLINE_MARGIN_MS;
+  /* 시차 간격: 예산이 아주 작아도 마지막 모델이 출발 기회(최소 minAttempt)를 잃지 않게 예산 안으로 제한 */
+  var hedgeRaw = resolveHedgeDelay(step, opts.hedgeDelayMs);
+  var hedgeCap = chain.length > 1 ? Math.floor((budgetMs - 2 * minAttempt) / (chain.length - 1)) : hedgeRaw;
+  var hedgeDelay = Math.max(0, Math.min(hedgeRaw, Math.max(hedgeCap, 0)));
 
-  for (var i = 0; i < chain.length; i++) {
-    var model = chain[i];
-    var rem = remaining();
-    if (rem < minAttempt) { attempts.push({ model: model, outcome: 'SKIPPED_NO_TIME', ms: 0 }); continue; }
-    var timeoutMs = Math.min(attemptCap, rem - 500);
-    var useThinking = !noThinking[model];
-    var level = useThinking ? baseLevel : null;
-    var t0 = Date.now();
-    var r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutMs, thinkingLevel: level });
+  return await new Promise(function (resolve) {
+    var records = [];          // { i: 체인 순서, order, rec } — 응답 attempts 는 체인 순서로 정렬해 돌려준다
+    var noThinking = {};
+    var active = {};           // i -> 진행 중인 시도 { i, model, trigger, launchedAt, ctrl, thinking }
+    var nextIndex = 0;         // 아직 출발하지 않은 다음 모델의 체인 순서
+    var hedgeTimer = null;
+    var hedgesUsed = 0;
+    var done = false;
+    var lastErr = null;
 
-    /* 모델이 thinking 설정을 거부(400)하면 추론을 끄는 대신 '설정 없음(모델 기본값)'으로 같은 모델을 한 번 더 시도 */
-    if (!r.ok && r.error.thinkingIssue && useThinking) {
-      noThinking[model] = true;
-      attempts.push({ model: model, outcome: 'THINKING_RETRY', ms: Date.now() - t0, status: r.error.upstreamStatus, thinking: level });
-      rem = remaining();
-      if (rem < minAttempt) { lastErr = r.error; continue; }
-      timeoutMs = Math.min(attemptCap, rem - 500);
-      t0 = Date.now();
-      r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutMs, thinkingLevel: null });
+    function remaining() { return budgetMs - (Date.now() - startedAt); }
+    function activeCount() { return Object.keys(active).length; }
+    function addRec(i, r) { records.push({ i: i, order: records.length, rec: r }); }
+    function sortedAttempts() {
+      return records.slice().sort(function (a, b) { return (a.i - b.i) || (a.order - b.order); })
+        .map(function (x) { return x.rec; });
+    }
+    function clearHedge() { if (hedgeTimer) { clearTimeout(hedgeTimer); hedgeTimer = null; } }
+    function finish(payload) {
+      done = true;
+      clearHedge();
+      payload.hedged = hedgesUsed > 0;
+      payload.hedgeDelayMs = hedgeDelay;
+      payload.elapsedMs = Date.now() - startedAt;
+      payload.attempts = sortedAttempts();
+      resolve(payload);
     }
 
-    if (!r.ok) {
-      lastErr = r.error;
-      attempts.push({ model: model, outcome: r.error.code, status: r.error.upstreamStatus, ms: Date.now() - t0, thinking: r.thinkingUsed, reason: String(r.error.message || '').slice(0, 200) });
-      if (!r.error.retryable) break;   /* 잘못된 키·안전 필터 등은 다른 모델도 같은 결과라 중단 */
-      continue;
-    }
-
-    var out = r.out;
-    var check = validateStep(step, out.parsed);
-    if (check.ok) {
-      attempts.push({ model: model, outcome: 'OK', ms: Date.now() - t0, thinking: r.thinkingUsed });
-      return { ok: true, model: model, out: out, check: check, attempts: attempts, thinkingUsed: r.thinkingUsed };
-    }
-    if (out.truncated) {
-      attempts.push({ model: model, outcome: 'TRUNCATED', ms: Date.now() - t0, thinking: r.thinkingUsed });
-      lastErr = makeErr('응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.', 'TRUNCATED', { retryable: true, elapsedMs: Date.now() - t0 });
-      continue;
-    }
-    attempts.push({ model: model, outcome: 'BAD_JSON', ms: Date.now() - t0, thinking: r.thinkingUsed, reason: check.reason });
-
-    /* JSON 형식만 어긋난 경우: 같은 모델에 형식 교정을 붙여 한 번 더 (시간이 남을 때만) */
-    var rem2 = remaining();
-    if (rem2 >= minAttempt) {
-      var t1 = Date.now();
-      var r2 = await callGemini(apiKey, model, plan, '이전 응답을 JSON으로 읽지 못했거나 스키마가 맞지 않았습니다(' + check.reason + '). 설명·코드펜스 없이 스키마에 맞는 JSON 객체 하나만 다시 출력하세요.', { timeoutMs: Math.min(attemptCap, rem2 - 500), thinkingLevel: noThinking[model] ? null : baseLevel });
-      if (r2.ok) {
-        var check2 = validateStep(step, r2.out.parsed);
-        if (check2.ok) {
-          attempts.push({ model: model, outcome: 'OK_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed });
-          return { ok: true, model: model, out: r2.out, check: check2, attempts: attempts, thinkingUsed: r2.thinkingUsed };
-        }
-        attempts.push({ model: model, outcome: r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: check2.reason });
-        lastErr = makeErr(r2.out.truncated ? '응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.' : 'AI가 유효한 JSON을 돌려주지 않았어요.', r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON', { retryable: true, elapsedMs: Date.now() - t1 });
-      } else {
-        lastErr = r2.error;
-        attempts.push({ model: model, outcome: r2.error.code, status: r2.error.upstreamStatus, ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: String(r2.error.message || '').slice(0, 200) });
-        if (!r2.error.retryable) break;
+    /* 진행 중인 다른 모델의 시도는 즉시 abort 하고 attempts 에 ABORTED 로 남긴다 */
+    function abortOthers(keepIndex) {
+      for (var k in active) {
+        if (!Object.prototype.hasOwnProperty.call(active, k)) continue;
+        var a = active[k];
+        if (a.i === keepIndex) continue;
+        delete active[k];
+        addRec(a.i, { model: a.model, outcome: 'ABORTED', ms: Date.now() - a.launchedAt, thinking: a.thinking, startedAt: a.launchedAt - startedAt, trigger: a.trigger });
+        try { a.ctrl.abort(); } catch (e) {}
       }
     }
-    /* 이 모델은 형식이 계속 안 맞으니 다음 예비 모델로 */
-  }
-  return { ok: false, error: lastErr, attempts: attempts };
+
+    function declareWinner(keepIndex, model, out, check, thinkingUsed, trigger) {
+      if (done) return;
+      done = true;
+      clearHedge();
+      delete active[keepIndex];
+      abortOthers(keepIndex);
+      finish({ ok: true, model: model, trigger: trigger, index: keepIndex, out: out, check: check, thinkingUsed: thinkingUsed });
+    }
+
+    function declareFatal(keepIndex, err) {
+      if (done) return;
+      done = true;
+      clearHedge();
+      delete active[keepIndex];
+      abortOthers(keepIndex);
+      finish({ ok: false, error: err });
+    }
+
+    function markSkipped() {
+      while (nextIndex < chain.length) {
+        addRec(nextIndex, { model: chain[nextIndex], outcome: 'SKIPPED_NO_TIME', ms: 0, startedAt: Date.now() - startedAt, trigger: 'skipped' });
+        nextIndex++;
+      }
+    }
+
+    function launchNext(trigger) {
+      if (done || nextIndex >= chain.length) return;
+      if (remaining() < minAttempt) { markSkipped(); pump(); return; }
+      var i = nextIndex++;
+      if (trigger === 'hedge') hedgesUsed++;
+      var launchedAt = Date.now();
+      var model = chain[i];
+      runModel(i, model, trigger, launchedAt).catch(function (e) {
+        if (done || !active[i]) return;
+        addRec(i, { model: model, outcome: 'INTERNAL', ms: Date.now() - launchedAt, startedAt: launchedAt - startedAt, trigger: trigger, reason: String((e && e.message) || e).slice(0, 200) });
+        failAndPump(i, makeErr('AI 응답을 처리하다 문제가 생겼어요: ' + String((e && e.message) || e), 'UPSTREAM_ERROR', { retryable: true }));
+      });
+    }
+
+    /* 진행 중인 시도가 없을 때만 다음 모델을 출발시킨다 (체인 예비 전환 또는 최종 실패) */
+    function pump() {
+      if (done || activeCount() > 0) return;
+      if (nextIndex >= chain.length) { finish({ ok: false, error: lastErr }); return; }
+      launchNext(nextIndex === 0 ? 'primary' : 'fallback');
+    }
+
+    /* 시차 출발: 앞 모델은 끊지 않고 다음 모델을 병렬로 출발시킨다 */
+    function onHedge() {
+      hedgeTimer = null;
+      if (done || nextIndex >= chain.length) return;
+      if (activeCount() === 0) { pump(); return; }
+      launchNext('hedge');
+    }
+
+    function scheduleHedge() {
+      clearHedge();
+      if (done || nextIndex >= chain.length) return;
+      hedgeTimer = setTimeout(onHedge, hedgeDelay);
+    }
+
+    function failAndPump(i, err) {
+      delete active[i];
+      lastErr = err;
+      if (!err || !err.retryable) { declareFatal(i, err || makeErr('모델이 응답하지 못했어요.', 'UPSTREAM_ERROR', { retryable: false })); return; }
+      pump();
+    }
+
+    async function runModel(i, model, trigger, launchedAt) {
+      var ctrl = new AbortController();
+      var useThinking = !noThinking[model];
+      var thinking = useThinking ? baseLevel : null;
+      active[i] = { i: i, model: model, trigger: trigger, launchedAt: launchedAt, ctrl: ctrl, thinking: thinking };
+      scheduleHedge();
+      function timeoutFor() { return Math.max(1, Math.min(attemptCap, deadline - Date.now())); }
+      function rec(t0, extra) {
+        var o = { model: model, startedAt: t0 - startedAt, trigger: trigger };
+        for (var k in extra) { if (Object.prototype.hasOwnProperty.call(extra, k)) o[k] = extra[k]; }
+        return o;
+      }
+
+      var t0 = Date.now();
+      var r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutFor(), thinkingLevel: thinking, signal: ctrl.signal });
+      if (done) return;
+
+      /* 모델이 thinking 설정을 거부(400)하면 추론을 끄는 대신 '설정 없음(모델 기본값)'으로 같은 모델을 한 번 더 시도 */
+      if (!r.ok && r.error.thinkingIssue && useThinking) {
+        noThinking[model] = true;
+        active[i].thinking = null;
+        addRec(i, rec(t0, { outcome: 'THINKING_RETRY', ms: Date.now() - t0, status: r.error.upstreamStatus, thinking: thinking }));
+        if (remaining() < minAttempt) { failAndPump(i, r.error); return; }
+        t0 = Date.now();
+        r = await callGemini(apiKey, model, plan, null, { timeoutMs: timeoutFor(), thinkingLevel: null, signal: ctrl.signal });
+        if (done) return;
+      }
+
+      if (!r.ok) {
+        addRec(i, rec(t0, { outcome: r.error.code, status: r.error.upstreamStatus, ms: Date.now() - t0, thinking: r.thinkingUsed, reason: String(r.error.message || '').slice(0, 200) }));
+        failAndPump(i, r.error);
+        return;
+      }
+
+      var out = r.out;
+      var check = validateStep(step, out.parsed);
+      if (check.ok) {
+        addRec(i, rec(t0, { outcome: 'OK', ms: Date.now() - t0, thinking: r.thinkingUsed }));
+        declareWinner(i, model, out, check, r.thinkingUsed, trigger);
+        return;
+      }
+      if (out.truncated) {
+        addRec(i, rec(t0, { outcome: 'TRUNCATED', ms: Date.now() - t0, thinking: r.thinkingUsed }));
+        failAndPump(i, makeErr('응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.', 'TRUNCATED', { retryable: true, elapsedMs: Date.now() - t0 }));
+        return;
+      }
+      addRec(i, rec(t0, { outcome: 'BAD_JSON', ms: Date.now() - t0, thinking: r.thinkingUsed, reason: check.reason }));
+
+      /* JSON 형식만 어긋난 경우: 같은 모델에 형식 교정을 붙여 한 번 더 (시간이 남을 때만) */
+      if (remaining() >= minAttempt) {
+        var t1 = Date.now();
+        var r2 = await callGemini(apiKey, model, plan, '이전 응답을 JSON으로 읽지 못했거나 스키마가 맞지 않았습니다(' + check.reason + '). 설명·코드펜스 없이 스키마에 맞는 JSON 객체 하나만 다시 출력하세요.', { timeoutMs: timeoutFor(), thinkingLevel: noThinking[model] ? null : baseLevel, signal: ctrl.signal });
+        if (done) return;
+        if (r2.ok) {
+          var check2 = validateStep(step, r2.out.parsed);
+          if (check2.ok) {
+            addRec(i, rec(t1, { outcome: 'OK_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed }));
+            declareWinner(i, model, r2.out, check2, r2.thinkingUsed, trigger);
+            return;
+          }
+          addRec(i, rec(t1, { outcome: r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON_RETRY', ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: check2.reason }));
+          failAndPump(i, makeErr(r2.out.truncated ? '응답이 길어져 중간에 잘렸어요. 다시 시도해 주세요.' : 'AI가 유효한 JSON을 돌려주지 않았어요.', r2.out.truncated ? 'TRUNCATED' : 'BAD_JSON', { retryable: true, elapsedMs: Date.now() - t1 }));
+          return;
+        }
+        addRec(i, rec(t1, { outcome: r2.error.code, status: r2.error.upstreamStatus, ms: Date.now() - t1, thinking: r2.thinkingUsed, reason: String(r2.error.message || '').slice(0, 200) }));
+        if (!r2.error.retryable) { declareFatal(i, r2.error); return; }
+        failAndPump(i, r2.error);
+        return;
+      }
+      /* 시간이 없어 교정 재시도도 못 하면 이 모델은 실패로 보고 다음 모델로 */
+      failAndPump(i, makeErr('AI가 유효한 JSON을 돌려주지 않았어요.', 'BAD_JSON', { retryable: true }));
+    }
+
+    pump();   /* t=0: 1순위 단독 출발 */
+  });
 }
 
 function failureHttpStatus(code) {
@@ -640,6 +805,8 @@ function failureHttpStatus(code) {
 }
 
 function send(res, status, obj) {
+  /* 어느 버전의 함수가 배포됐는지 응답만으로 확인할 수 있게 버전 표시를 붙인다 (배포 확인용). */
+  if (obj && typeof obj === 'object' && !obj.apiVersion) obj.apiVersion = API_VERSION;
   res.statusCode = status;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
   res.end(JSON.stringify(obj));
@@ -676,20 +843,27 @@ module.exports = async function handler(req, res) {
   catch (err) { return send(res, err.httpStatus || 400, { ok: false, code: err.code || 'BAD_REQUEST', message: err.message }); }
 
   var result = await generateValid(apiKey, chain, step, plan);
+  var hedgeInfo = {
+    hedged: !!result.hedged,
+    hedgeDelayMs: result.hedgeDelayMs != null ? result.hedgeDelayMs : resolveHedgeDelay(step),
+    elapsedMs: result.elapsedMs != null ? result.elapsedMs : null
+  };
   if (!result.ok) {
     var le = result.error || makeErr('모든 모델이 응답하지 못했어요.', 'UPSTREAM_ERROR', { retryable: false });
-    var tried = result.attempts.filter(function (a) { return a.outcome !== 'SKIPPED_NO_TIME'; });
+    var tried = result.attempts.filter(function (a) { return a.outcome !== 'SKIPPED_NO_TIME' && a.outcome !== 'ABORTED'; });
     var lastModel = tried.length ? tried[tried.length - 1].model : chain[chain.length - 1];
     var triedModels = [];
     tried.forEach(function (a) { if (triedModels.indexOf(a.model) < 0) triedModels.push(a.model); });
     var msg = triedModels.length > 1
-      ? 'AI 모델 ' + triedModels.length + '개(' + triedModels.join(', ') + ')를 차례로 시도했지만 마무리하지 못했어요. 마지막 원인(' + lastModel + '): ' + (le.message || '알 수 없는 오류')
+      ? 'AI 모델 ' + triedModels.length + '개(' + triedModels.join(', ') + ')를 시차 병렬로 시도했지만 마무리하지 못했어요. 마지막 원인(' + lastModel + '): ' + (le.message || '알 수 없는 오류')
       : 'AI 호출을 마무리하지 못했어요 (' + lastModel + '): ' + (le.message || '알 수 없는 오류');
     return send(res, failureHttpStatus(le.code), {
       ok: false, code: le.code || 'UPSTREAM_ERROR', message: msg,
       detail: le.message || '', model: lastModel, modelsTried: triedModels,
+      hedged: hedgeInfo.hedged, hedgeDelayMs: hedgeInfo.hedgeDelayMs, elapsedMs: hedgeInfo.elapsedMs,
       thinking: { requested: resolveThinkingLevel(step), level: null },
-      attempts: result.attempts
+      attempts: result.attempts,
+      meta: { race: 'staggered-hedge', winnerModel: null, winnerTrigger: null, hedgeDelayMs: hedgeInfo.hedgeDelayMs, elapsedMs: hedgeInfo.elapsedMs, budgetMs: TOTAL_BUDGET_MS }
     });
   }
 
@@ -700,8 +874,13 @@ module.exports = async function handler(req, res) {
     model: usedModel,
     modelDefault: primary,
     fallbackUsed: usedModel !== primary,
+    hedged: hedgeInfo.hedged,
+    winnerTrigger: result.trigger || null,
+    hedgeDelayMs: hedgeInfo.hedgeDelayMs,
+    elapsedMs: hedgeInfo.elapsedMs,
     thinking: { requested: requestedThinking, level: result.thinkingUsed },
     attempts: result.attempts,
+    meta: { race: 'staggered-hedge', winnerModel: usedModel, winnerTrigger: result.trigger || null, hedgeDelayMs: hedgeInfo.hedgeDelayMs, elapsedMs: hedgeInfo.elapsedMs, budgetMs: TOTAL_BUDGET_MS },
     data: result.check.data,
     usage: result.out.usage || null
   });
@@ -717,5 +896,7 @@ module.exports._test = {
   MAX_CONCEPT: MAX_CONCEPT, MAX_REVIEW2_CONCEPT: MAX_REVIEW2_CONCEPT, NOTE_JSON_MAX: NOTE_JSON_MAX, MAX_TOKENS: MAX_TOKENS,
   conceptWithNotice: conceptWithNotice, compactNoteForReview: compactNoteForReview, cleanHints: cleanHints,
   buildModelChain: buildModelChain, resolveThinkingLevel: resolveThinkingLevel,
+  HEDGE_DELAY_MS: HEDGE_DELAY_MS, resolveHedgeDelay: resolveHedgeDelay, DEADLINE_MARGIN_MS: DEADLINE_MARGIN_MS,
+  MIN_ATTEMPT_MS: MIN_ATTEMPT_MS, API_VERSION: API_VERSION,
   callGemini: callGemini, generateValid: generateValid, classifyUpstream: classifyUpstream
 };

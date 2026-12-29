@@ -1504,11 +1504,12 @@
     return { step: step, code: (err && err.code) ? String(err.code) : 'UNKNOWN', message: (err && err.message) || '알 수 없는 문제가 생겼어요.', raw: err && err.detail ? String(err.detail).slice(0, 400) : '', modelDefault: err && err.modelDefault };
   }
 
-  /* 응답에 어떤 모델이 답했는지 알려 주면 토스트에 짧게 덧붙인다 (예비 모델로 자동 전환됐을 때 표시) */
+  /* 응답에 어떤 모델이 답했는지 알려 주면 토스트에 짧게 덧붙인다 (예비 모델 자동 전환·병렬 구출 표시) */
   function modelNote(res) {
     if (!res || !res.model) return '';
     var th = res.thinking && res.thinking.level ? ' · thinking ' + res.thinking.level : '';
-    return ' · ' + res.model + (res.fallbackUsed ? ' (예비 모델 자동 전환)' : '') + th;
+    var how = res.hedged ? ' (병렬 예비 모델 구출)' : (res.fallbackUsed ? ' (예비 모델 자동 전환)' : '');
+    return ' · ' + res.model + how + th;
   }
 
   function errorHtml(err, step) {

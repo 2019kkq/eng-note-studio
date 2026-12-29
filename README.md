@@ -167,13 +167,20 @@ vercel dev                # → http://localhost:3000
 - `grade`는 학년을 나누지 않고 항상 `고1~3 전체`로 정규화해요(예전 `고1`·`고2`·`고3` 값이나 저장값이 들어와도 오류 없이 통합 기준으로 매핑).
 - `review2`는 `note`와 함께 `conceptText`(원문 · 상한 12,000자)를 보내면 패치 전용 응답 `data: { verdict, score, summary, checks[], issues[], autoFixes[{ where, section, path, before, after, reason }], missingFromConcept[], legacyNote }`로 정규화돼요. `note` 전체가 함께 온 구형 응답은 `legacyNote:true`로 표시하고 앱이 그대로 호환 처리합니다.
 - `review1`은 `hints[]`(0원 사전 체크 참고 포인트, 최대 10줄)를 받아 프롬프트에 참고 섹션으로 넣습니다.
-- 성공: `200 { ok:true, step, model, modelDefault, fallbackUsed, thinking:{requested,level}, attempts[], data, usage }`
+- 성공: `200 { ok:true, step, model, modelDefault, fallbackUsed, hedged, winnerTrigger, hedgeDelayMs, elapsedMs, thinking:{requested,level}, attempts[], meta, data, usage }` · `attempts[]` 각 항목은 `{ model, outcome, status?, ms, thinking?, reason?, startedAt, trigger }` (`trigger`: `primary`·`fallback`·`hedge`, `outcome`: `OK`·`OK_JSON_RETRY`·`ABORTED`·실패 코드·`SKIPPED_NO_TIME`)
 - 키 없음: `200 { ok:false, code:"NO_API_KEY", message, setup[3], modelDefault:"gemini-helium", models[3] }`
 - 잘못된 요청: `400 { ok:false, code:"BAD_REQUEST"\|"BAD_STEP" }`
 - AI 응답이 JSON이 아니면: 같은 모델에 **한 번 교정 요청** → 그래도 안 맞으면 다음 예비 모델로 넘어감. 모두 실패하면 `502 { ok:false, code:"BAD_JSON"\|"TRUNCATED"\|"BAD_SCHEMA", detail }`
 - 사용량 한도: `429 { ok:false, code:"RATE_LIMIT" }` · 모두 붐빔/초과: `503 { ok:false, code:"OVERLOADED"\|"TIMEOUT", message, attempts[] }` · 잘못된 키: `502 BAD_KEY`
+- 모든 응답 JSON에는 배포 버전 표시 `apiVersion`(`hedge-race-1`)이 붙어요. `GET /api/note` 가 405 JSON으로 돌려주는 `apiVersion`으로 Vercel에 새 함수가 올라갔는지 API 한도 없이 확인할 수 있어요.
 
-**모델 자동 예비 전환**: 기본 순서 `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash`. (`GEMINI_MODEL`을 따로 넣으면 그 모델을 먼저 시도한 뒤 위 예비 모델을 중복 없이 이어서 시도해요.) HTTP 429·5xx, `high demand`·`overloaded`·`timeout`·`not found/unsupported` 메시지가 나오면 다음 모델로 자동 전환해요. 시도별 타임아웃은 `review1·review2` 25초 / `generate` 28초이고 전체 예산은 57초(Vercel `maxDuration: 60`초 안)라서, 한 모델이 멈춰도 Vercel 504 대신 예비 모델이 답하거나 JSON 오류로 깔끔하게 끝나요.
+**시간차 병렬 경주(Staggered Hedge Race)**: 기본 순서 `gemini-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash`. (`GEMINI_MODEL`을 따로 넣으면 그 모델을 먼저, 그다음 위 예비 모델을 중복 없이 이어서 출발)
+- **t=0초**: 1순위(`gemini-helium`) 단독 출발. 빠르면 여기서 끝나서 무료 한도 1회만 사용.
+- **즉시 예비 전환**: 1순위가 retryable 오류(HTTP 429·5xx, `high demand`·`overloaded`·`timeout`·`not found/unsupported`)로 실패하면 **기다리지 않고 즉시** 다음 모델 출발.
+- **시차 병렬 출발(hedge)**: 앞 모델이 아직 응답 중이면 `HEDGE_DELAY_MS`(review1·review2 `10000ms` / generate `12000ms`)가 지난 시점에 앞 모델을 **끊지 않고** 다음 모델을 병렬 출발. 다시 그 간격(≈2×지연: review2면 20초)이 지나면 3순위 `gemini-3.8-flash`까지 병렬 출발해서, 앞 두 모델이 느릴 때도 세 번째 모델이 건너뛰어지지 않아요. (순차 25s+25s=50s 뒤 `SKIPPED_NO_TIME`으로 3순위가 못 돌던 문제를 고친 구조)
+- **승자 조건**: HTTP 200을 먼저 준 모델이 아니라 `extractJson` + `validateStep`까지 통과한 **첫 번째 유효 응답**. 깨진 JSON·스키마 불일치는 같은 모델에 한 번 교정 요청 후, 그래도 안 되면 승자로 치지 않고 다음 모델(또는 이미 돌고 있는 다른 모델)의 유효 응답을 채택. 승자가 정해지면 나머지 진행 중인 시도는 `AbortController.abort()`로 즉시 취소(`outcome:"ABORTED"`).
+- **예산**: 시도별 타임아웃은 `review1·review2` 25초 / `generate` 28초, 전체 예산은 57초(Vercel `maxDuration: 60`초 안, 마감 0.5초 여유). 기본값이면 3순위 출발 20초 + 타임아웃 25초 = 45초로 예산 안에 들어와요. 무료 한도 배려를 위해 시차 간격은 환경변수 `GEMINI_HEDGE_DELAY_MS`(ms)로 조절할 수 있어요.
+- 응답의 `hedged`(시차 병렬 출발이 실제로 쓰였는지)·`winnerTrigger`(`primary`/`fallback`/`hedge`)·`attempts[]`로 어느 모델이 어떻게 구출했는지 알 수 있어요.
 
 **thinking(추론) 설정**: 정확도가 중요하므로 추론을 끄지 않고(`minimal`·끄기 안 씀) `generationConfig.thinkingConfig.thinkingLevel`을 `LOW`(추론을 켠 채로 속도를 확보하는 단계)로 보내요. 기본값 HIGH는 작은 개념도 20초 넘게 걸렸고 `MEDIUM`은 814자 1차 검토에서 25초 시도 타임아웃을 넘겨서(LIVE 실측) `LOW`로 정했어요. 환경변수 `GEMINI_THINKING_LEVEL`(MEDIUM/HIGH/XHIGH)로 더 깊은 추론을 켤 수 있고, 모델이 thinking 설정을 400으로 거부하면 같은 모델을 설정만 빼고 한 번 더 시도해요.
 
@@ -199,5 +206,5 @@ vercel dev                # → http://localhost:3000
 - 신규 4종(`infographic` · `sage_grammar` · `core_point` · `flowchart`)과 경량화한 `cheat`의 A4 인쇄 PDF, 내보낸 HTML, 가로 넘침 0건 확인
 - `api/note.js` 핸들러를 브라우저/QuickJS 샌드박스에서 직접 실행해 `NO_API_KEY`·`BAD_STEP`·`BAD_KEY`·`BAD_JSON`·정상 경로(모킹된 fetch) 검증
 - 콘솔 에러 0건 · 가로 넘침 0건
-- v2 단위 테스트(Node 18): `api/note.js` review2 패치 스키마·`ctx3` conceptText·12,000자 절단 안내·큰 노트 안전 압축·hints·모델 체인/thinking LOW/JSON 복구, `note_ops.js` 분할(2,500자 이하 무분할·6,000자 이상 문단 경계·초장문)·병합(PART 재정렬·중복 제거·OX 10개)·패치 적용(정상/복수/미발견/경로 지정/공백 유연/중복 방지), `trap_check.js` 26개 패턴 적중·정상 문장 27개 오탐 0 — 26/26 PASS (기존 16/16 PASS)
+- v2 단위 테스트(Node 18): `api/note.js` review2 패치 스키마·`ctx3` conceptText·12,000자 절단 안내·큰 노트 안전 압축·hints·모델 체인/thinking LOW/JSON 복구·**시간차 병렬 경주 Case A~G**(빠른 1순위 단독 종료·시차 hedge 구출·3순위 3.8-flash 필수 실행·즉시 예비 전환·깨진 JSON/스키마 거부 후 2순위 채택·전 모델 thinking LOW·전멸 시 JSON 503+attempts), `note_ops.js` 분할(2,500자 이하 무분할·6,000자 이상 문단 경계·초장문)·병합(PART 재정렬·중복 제거·OX 10개)·패치 적용(정상/복수/미발견/경로 지정/공백 유연/중복 방지), `trap_check.js` 26개 패턴 적중·정상 문장 27개 오탐 0 — 37/37 PASS (기존 16/16 PASS)
 - v2 Playwright(1280px · 390px): 기존 회귀 84/84, 신규 기능 152/152(0원 사전 체크·긴 개념 자동 분할/진행/실패 파트 재시도/병합·review2 패치/되돌리기/구형 호환·복붙 AI 파트 UI), 추가 개선 58/58(표지 4칸 줄바꿈·배경 그래픽 안내·보관함 JSON 백업/합치기/오류 보호) — ALL PASS
