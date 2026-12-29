@@ -238,7 +238,7 @@
           <button type="button" class="ctab" id="copyTabStep" data-tab="step">🪜 단계별로 하기 <small>꼼꼼 · 3회</small></button>
         </div>
         <div id="s3OnePanel">
-          <p class="copy-guide">아래 프롬프트를 <b>[복사 + ChatGPT 열기]</b>로 복사해 붙여넣고(Ctrl+V), <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 받아 JSON 하나로 돌려받아요. 버튼 위 <b>🎯 분석</b> 배지가 이 글에 맞는 AI를 알려 줘요. AI 답은 ```json 코드박스(오른쪽 위 <b>복사 버튼</b> 한 번)로 복사해 오세요.</p>
+          <p class="copy-guide"><b>AI 답 붙여넣기 한 번 = 바로 7단계 완성 노트로 이동해요!</b> 아래 프롬프트를 <b>[복사 + ChatGPT 열기]</b>로 복사해 붙여넣고(Ctrl+V), <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 받아 JSON 하나로 돌려받아요. <b>2차 검토가 없어도</b> 노트(note) JSON만 있으면 7단계로 바로 완성되고, 2차 검토는 6단계에서 원할 때만 해도 돼요. 버튼 위 <b>🎯 분석</b> 배지가 이 글에 맞는 AI를 알려 줘요. AI 답은 ```json 코드박스(오른쪽 위 <b>복사 버튼</b> 한 번)로 복사해 오세요.</p>
           <div id="s3OneWarn"></div>
           <div class="precopy" id="pcOneShot"></div>
           <div class="field mt14">
@@ -247,7 +247,7 @@
               <button type="button" class="btn soft small paste-clip" data-clip-paste="1" data-target="pasteOneShot" data-apply="applyOneShot">📋 클립보드에서 바로 붙여넣기</button>
             </div>
             <textarea class="textarea paste" id="pasteOneShot" spellcheck="false" placeholder="AI 답변 코드박스 오른쪽 위 복사 버튼으로 복사해 그대로 붙여넣으세요. ```json 코드펜스는 자동으로 제거돼요."></textarea>
-            <div class="row mt8"><button type="button" class="btn soft" id="applyOneShot">JSON 적용하기</button><span class="hint">답이 나뉘어 왔다면 <b>{ "review1": …, "note": …, "review2": … }</b> 하나로 받아 주세요.</span></div>
+            <div class="row mt8"><button type="button" class="btn soft" id="applyOneShot">JSON 적용하기</button><span class="hint">답이 나뉘어 왔다면 <b>{ "review1": …, "note": …, "review2": … }</b> 하나로 받아 주세요. <b>review2</b>가 빠져도 바로 7단계 완성!</span></div>
             <div class="json-error" id="errOneShot" hidden></div>
           </div>
         </div>

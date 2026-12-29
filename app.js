@@ -1536,7 +1536,7 @@
       var rDone = sp3.parts.filter(function (p2) { return state.copyR1Parts && state.copyR1Parts[p2.index]; }).length;
       if (rDone > 0) extra += '<div class="ok-banner">📋 파트별 1차 검토 ' + rDone + '/' + sp3.count + ' 적용됨 — <b>파트 ' + (state.copyPart || 1) + '</b> 프롬프트를 복사해 이어서 진행해 주세요.</div>';
     } else if (!state.sample && state.mode === 'copy' && state.review1 && state.note) {
-      extra += '<div class="ok-banner">✅ 한 번에 생성 결과가 적용돼 <b>노트 작성(5단계)</b>' + (state.review2 ? '과 <b>2차 검토(6단계)</b>까지' : '까지') + ' 미리 채워졌어요. 4단계에서 반영/유지 결정만 확인하면 돼요.</div>';
+      extra += '<div class="ok-banner">✅ 한 번에 생성 결과가 적용돼 <b>노트 작성(5단계)</b>' + (state.review2 ? '과 <b>2차 검토(6단계)</b>까지' : '까지') + ' 미리 채워졌어요. <b>7단계 완성 노트</b>로 바로 이동했어요 — 4단계(지적 확인)·6단계(추가 2차 검토)는 원할 때 위 스텝 바에서 돌아가면 돼요.</div>';
     }
     $('#s3Extra').innerHTML = extra;
 
@@ -1724,7 +1724,9 @@
     $('#h-step7').textContent = ((note.meta && note.meta.title) || '노트') + ' 완성됐어요 🎉';
     $('#doneBadges').innerHTML =
       '<span class="badge-soft brand">🎨 ' + esc(NoteRender.DESIGN_NAMES[state.design]) + '</span>' +
-      (r2 ? '<span class="badge-soft ' + (open ? 'warn' : 'ok') + '">' + (open ? '⚠' : '✅') + ' 2차 검토 ' + esc(verdictTxt) + '</span>' : '') +
+      (r2
+        ? '<span class="badge-soft ' + (open ? 'warn' : 'ok') + '">' + (open ? '⚠' : '✅') + ' 2차 검토 ' + esc(verdictTxt) + '</span>'
+        : '<span class="badge-soft muted">2차 검토 생략됨 (선택)</span>') +
       '<span class="badge-soft">' + c.sections + '파트 · ' + c.blocks + '블록</span>' +
       (state.sample ? '<span class="badge-soft sample">✨ 샘플</span>' : '');
     $$('#designSwitch .ds-btn').forEach(function (b) { b.classList.toggle('on', b.dataset.design === state.design); b.setAttribute('aria-selected', String(b.dataset.design === state.design)); });
@@ -2094,10 +2096,17 @@
     state.confirmCopy = null;
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = noteVal; state.review2 = r2; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
-    state.maxStep = Math.max(state.maxStep, r2 ? 7 : 6);
+    state.autoPlaying = false; updatePlayBtn();
+    /* 한 번에 생성: 유효한 note가 파싱됐으면 review2 유무와 상관없이 항상 7단계까지 즉시 해제하고 완성 화면으로 보낸다.
+       (예전에는 review2가 없으면 maxStep이 6에 막혀 5·6단계 복사 박스를 다시 거쳐야 했다 — 1~4·6단계는 스텝 바로 언제든 다시 볼 수 있음) */
+    state.maxStep = 7;
+    state.step = 7;
     render();
+    window.scrollTo(0, 0);
     var c = NoteRender.countNote(state.note);
-    toast('✅ 한 번에 생성 결과 적용 — 지적 ' + state.review1.issues.length + '건 · ' + c.sections + '파트' + (r2 ? ' · 2차 검토 포함' : ''));
+    toast(r2
+      ? '✅ 한 번에 생성 완료 — 지적 ' + state.review1.issues.length + '건 · ' + c.sections + '파트 · 2차 검토 포함 (7단계 완성!)'
+      : '✅ 노트 생성 완료 — 지적 ' + state.review1.issues.length + '건 · ' + c.sections + '파트 (7단계 완성! 2차 검토는 원할 때만 6단계에서 가능)');
   }
   function applyReview1() {
     var el = $('#errR1'); clearJsonError(el);
