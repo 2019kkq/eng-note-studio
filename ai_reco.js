@@ -1,5 +1,5 @@
 /* ============================================================
-   ai_reco.js — 입력 글 실시간 분석 → 추천 AI 안내 · 끊김 진단 (순수 JS · AI 비용 0원)
+   ai_reco.js — 입력 글 실시간 분석 → 추천 AI 안내 · 끊김 진단 (순수 JS)
    · window.AIRecommend.recommendAI(step, conceptText, traps, ctx)
        step: 'review1' | 'generate' | 'review2' | 'oneshot'
        → { primary:'claude'|'chatgpt', label, reason, tip, length, sentences, paragraphs,
@@ -95,7 +95,7 @@
    * 입력 글 + 단계를 분석해 추천 AI와 이유를 돌려주는 순수 함수.
    * @param {string} step 'review1' | 'generate' | 'review2' | 'oneshot'
    * @param {string} conceptText 개념 원문
-   * @param {Array|Object|number|null} traps 0원 사전 체크 결과(생략 시 TrapCheck로 자동 계산)
+   * @param {Array|Object|number|null} traps 사전 체크 결과(생략 시 TrapCheck로 자동 계산)
    * @param {Object} [ctx] { skippedReview1?: boolean }
    */
   function recommendAI(step, conceptText, traps, ctx) {
@@ -133,7 +133,7 @@
     if (step === 'oneshot') {
       /* 원샷: 1차 검토 + 노트 + 2차 검토를 한 JSON으로 → 기본 ChatGPT */
       out.primary = 'chatgpt'; out.label = 'ChatGPT';
-      out.reason = '1차 검토·노트·2차 검토를 한 번에 받는 긴 JSON이라 안 끊기고 무료 횟수가 넉넉한 ChatGPT가 유리해요.';
+      out.reason = '1차 검토·노트·2차 검토를 한 번에 받는 긴 JSON이라 안 끊기고 긴 구조 출력이 안정적인 ChatGPT가 유리해요.';
       if (trapCount >= 1 || long) {
         out.tip = (trapCount >= 1 ? '함정 ' + trapCount + '곳' : '') + (trapCount >= 1 && long ? ' · ' : '') + (long ? len.toLocaleString() + '자' : '') +
           (trapCount >= 1 || long ? ' — ' : '') + '더 정확하게 하려면 “🪜 단계별로 하기”에서 1차 검토를 Claude로 먼저 거쳐 보세요.';
@@ -153,7 +153,7 @@
     out.primary = 'chatgpt'; out.label = 'ChatGPT';
     if (long) {
       out.reason = '글이 ' + len.toLocaleString() + '자' + (parts >= 2 ? ' · ' + parts + '파트 분할' : '') +
-        '로 길어 표·OX 구조가 많은 JSON을 안 끊기고 무료 횟수도 넉넉한 ChatGPT가 유리해요.';
+        '로 길어 표·OX 구조가 많은 JSON을 안 끊기고 긴 구조 출력이 안정적인 ChatGPT가 유리해요.';
     } else {
       out.reason = '짧은 글(' + len.toLocaleString() + '자)이라 노트 JSON이 길지 않아 빠르게 뽑아 주는 ChatGPT가 편해요.';
     }

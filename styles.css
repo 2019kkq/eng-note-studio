@@ -378,7 +378,7 @@ h1,h2,h3,h4,p{margin:0}
 .toast{position:fixed;left:50%;bottom:22px;transform:translate(-50%,20px);z-index:90;max-width:min(480px,calc(100vw - 32px));background:#1b2333;color:#fff;font:600 12.5px var(--ui);line-height:1.5;padding:11px 16px;border-radius:12px;box-shadow:0 14px 30px -10px rgba(15,23,42,.55);opacity:0;pointer-events:none;transition:.22s}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 
-/* ---------- 0원 사전 체크 · 긴 개념 분할 (STEP 1) ---------- */
+/* ---------- 사전 체크 · 긴 개념 분할 (STEP 1) ---------- */
 .trap-card{margin-top:14px;border:1.5px solid #f1cb86;border-radius:16px;background:linear-gradient(180deg,#fffaf0,#fff);padding:12px 14px 11px}
 .trap-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .trap-title{font:800 13.5px var(--ui);color:var(--ink);letter-spacing:-.2px}

@@ -1,5 +1,5 @@
 /* ============================================================
-   note_ops.js — 브라우저 안 순수 JS (AI 호출 0원)
+   note_ops.js — 브라우저 안 순수 JS (AI 호출 없음)
    · splitConcept(text, opts)      : 긴 개념 자동 분할 (2,500자 초과 시 문단/소제목/문장 경계)
    · mergeNotes(notes, opts)       : 파트별 NoteDoc 병합 (PART 번호 재정렬 · 중복 제거 · OX 재정리)
    · applyReviewPatches(note, patch): 2차 검토 최소 변경 패치(before → after) 안전 치환

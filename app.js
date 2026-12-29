@@ -1,6 +1,6 @@
 /* ============================================================
    app.js — 영어 AI 노트 스튜디오 7단계 흐름 제어
-   복붙 AI 전용(0원) — 정밀 프롬프트 복사(+ ChatGPT/Claude 열기) → JSON 붙여넣기
+   복붙 AI 전용 — 정밀 프롬프트 복사(+ ChatGPT/Claude 열기) → JSON 붙여넣기
    · 입력 글 실시간 분석(ai_reco.js) → 단계별 추천 AI · 끊김 진단 · 이어 쓰기
    · 서버(/api/note) 호출 없음 (api/note.js는 비활성 보존)
    보너스: 샘플로 7단계 바로 체험
@@ -185,7 +185,7 @@
 
   function unitLabel() { return state.unit.trim() || '단원 미지정'; }
 
-  /* ---------- 긴 개념 자동 분할 · 0원 사전 체크 도우미 ---------- */
+  /* ---------- 긴 개념 자동 분할 · 사전 체크 도우미 ---------- */
   function conceptSplit() {
     var t = String(state.conceptText || '');
     if (state._splitCache && state._splitCache.text === t) return state._splitCache.res;
@@ -228,10 +228,12 @@
     if (!hints || !hints.length) return [];
     return [
       '',
-      '[0원 사전 체크 참고 포인트 — 규칙 기반 의심 목록(오탐 가능). 원문에서 실제로 맞는지 확인하고 틀린 것만 issues에 넣어라]',
+      '[사전 체크 참고 포인트 — 규칙 기반 의심 목록(오탐 가능). 원문에서 실제로 맞는지 확인하고 틀린 것만 issues에 넣어라]',
       hints.map(function (h, i) { return (i + 1) + '. ' + h; }).join('\n')
     ];
   }
+
+  var CONTEXT_CHECK_LINE = '겉모양뿐 아니라 문맥·의미(예: suggest의 제안 vs 암시, 능동 vs 수동)까지 따져 검사하라.';
 
   function buildReview1Prompt(partText) {
     var isPart = partText != null;
@@ -254,6 +256,7 @@
       '',
       '[할 일 — 1차 개념 검토]',
       '원문에서 ① 사실과 다른 오류 ② 모호하거나 잘못된 표기 ③ 빠진 예외·조건 ④ 오탈자·어색한 설명을 찾아라.',
+      CONTEXT_CHECK_LINE,
       '- 심각도: "error"(개념이 틀려 답이 달라짐) / "caution"(예외 누락·부정확한 표현) / "suggestion"(더 정확하게 다듬을 거리).',
       '- 원문에 실제로 있는 문제만 최대 8개. 억지로 만들지 말 것.',
       '- evidence에는 왜 그런지 한 줄 근거(문법 규칙·공식)를, corrected에는 고친 표현 예시를 적어라.',
@@ -349,6 +352,7 @@
       '[할 일 — 2차 전체 검토 (패치 전용 · 전체 노트 재출력 금지)]',
       '※ 가장 중요: 노트 JSON 전체를 다시 출력하지 마라. 응답에는 아래 “검토 + 최소 패치 JSON”만 담고, "note" 필드는 절대 넣지 마라.',
       '노트 전체와 원문을 비교하며 5개 영역을 검사하라.',
+      CONTEXT_CHECK_LINE,
       '1. 누락 항목 — 원문 개념 중 노트에 빠진 것(있으면 missingFromConcept에 적어라)',
       '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
       '3. 예외 누락 — 빠진 예외·조건',
@@ -391,9 +395,10 @@
       '<<<원문',
       boundConcept(state.conceptText || '', 18000),
       '원문끝>>>',
+      trapHintLines(trapHintsAll()).join('\n'),
       '',
       '[순서]',
-      'STEP A. 1차 개념 검토 → review1: 오류·모호한 표기·빠진 예외·오탈자를 찾아라. (issues 최대 8개, severity는 error/caution/suggestion, evidence·corrected 포함)',
+      'STEP A. 1차 개념 검토 → review1: 오류·모호한 표기·빠진 예외·오탈자를 찾아라. ' + CONTEXT_CHECK_LINE + ' (issues 최대 8개, severity는 error/caution/suggestion, evidence·corrected 포함)',
       'STEP B. 노트 작성 → note: review1의 모든 수정을 반영한 확정 개념으로 NoteDoc을 만들어라. (섹션마다 check 1개 이상, final의 cheatRows·ox 10문항·checklist 포함, corrections 3~6개)',
       'STEP C. 2차 전체 검토 → review2: 완성된 note를 5개 영역(누락 항목·앞뒤 용어 일관성·예외 누락·학년 수준 적합성(' + state.grade + ' 기준: ' + gradeSpec(state.grade) + ')·표기 오류)으로 검사하라. 간단한 표기·문장 문제는 note에서 직접 고치고 autoFixes에 적어라.',
       'STEP D. 최종 출력은 아래 JSON 하나만, 복사 버튼이 생기도록 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에 출력하라 (review2 안에는 note를 넣지 말고, 수정된 최종 note는 최상위 note에 담아라; 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요):',
@@ -777,7 +782,7 @@
     if ($('#conceptInput').value !== state.conceptText) $('#conceptInput').value = state.conceptText;
   }
 
-  /* 입력 글 실시간 분석 → 이 글에 어울리는 AI 조합 카드 (0원 · 순수 JS) */
+  /* 입력 글 실시간 분석 → 이 글에 어울리는 AI 조합 카드 (순수 JS) */
   function renderAiCombo() {
     var el = $('#aiCombo'); if (!el) return;
     var raw = String(state.conceptText || '');
@@ -797,7 +802,7 @@
       '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>';
   }
 
-  /* ---------- 0원 사전 체크 · 긴 개념 분할 안내 (STEP 1) ---------- */
+  /* ---------- 사전 체크 · 긴 개념 분할 안내 (STEP 1) ---------- */
   function renderTrapAndLong() {
     var raw = String(state.conceptText || '');
     var tc = (window.TrapCheck && TrapCheck.checkConcept) ? TrapCheck.checkConcept(raw) : { findings: [], count: 0 };
@@ -809,7 +814,7 @@
       else {
         card.hidden = false;
         var picked = trapPicked().length;
-        badge.textContent = state.trapFindings.length ? ('의심 ' + state.trapFindings.length + '곳 · AI 0원') : '의심 0곳 · AI 0원';
+        badge.textContent = state.trapFindings.length ? ('의심 ' + state.trapFindings.length + '곳 · 로컬 규칙') : '의심 0곳 · 로컬 규칙';
         badge.className = 'trap-badge ' + (state.trapFindings.length ? 'warn' : 'ok');
         body.hidden = !state.trapOpen;
         tog.textContent = state.trapOpen ? '접기 ▴' : '펼치기 ▾';
@@ -938,7 +943,7 @@
     return head + ' — 그래도 복사할까요?';
   }
 
-  /* 프롬프트 문자열을 실제로 넣어서 7가지를 점검한다 — kind: oneshot | review1 | generate | review2 */
+  /* 프롬프트 문자열을 실제로 넣어서 10가지를 점검한다 — kind: oneshot | review1 | generate | review2 */
   function inspectPrompt(promptText, kind) {
     var text = String(promptText == null ? '' : promptText);
     var items = [];
@@ -1038,9 +1043,42 @@
     var L = text.length;
     var cutMark = text.indexOf('자가 잘렸어요') >= 0;
     if (cutMark) push('길이·절단 점검', 'warn', '원문이 길어 일부만 포함돼요(잘린 부분은 프롬프트에 표시). 파트별로 나눠 진행하세요 (프롬프트 ' + L.toLocaleString() + '자)');
-    else if (L > 25000) push('길이·절단 점검', 'warn', '프롬프트가 아주 길어요 (' + L.toLocaleString() + '자) — 무료 웹 채팅 입력 한도를 확인하세요');
+    else if (L > 25000) push('길이·절단 점검', 'warn', '프롬프트가 아주 길어요 (' + L.toLocaleString() + '자) — 웹 채팅 입력 한도를 확인하세요');
     else if (L < 400) push('길이·절단 점검', 'warn', '프롬프트가 비정상적으로 짧아요 (' + L.toLocaleString() + '자)');
     else push('길이·절단 점검', 'pass', L.toLocaleString() + '자 — 길이 적정');
+
+    /* 8. 사전 체크 함정 반영 여부 — 1단계에서 체크한 함정이 프롬프트에 빠짐없이 들어갔는지 개수 대조 */
+    var pickedTraps = trapPicked();
+    var trapHintList = [];
+    if (kind === 'review1' || kind === 'oneshot') {
+      var spH = conceptSplit();
+      var partH = (kind === 'review1' && state.mode === 'copy' && spH.split) ? activeCopyPart() : null;
+      trapHintList = partH ? trapHintsFor(partH.text) : trapHintsAll();
+    }
+    if (!pickedTraps.length) push('사전 체크 함정 반영', 'na', '체크한 사전 체크 함정이 없어요');
+    else if (kind === 'generate') push('사전 체크 함정 반영', 'na', '노트 작성 프롬프트에는 참고 포인트를 따로 넣지 않아요 (1차 검토 단계에서 반영)');
+    else if (kind === 'review2') push('사전 체크 함정 반영', 'na', '2차 검토 프롬프트에는 참고 포인트를 따로 넣지 않아요');
+    else if (!trapHintList.length) push('사전 체크 함정 반영', 'na', '이 프롬프트에 넘길 사전 체크 함정이 없어요');
+    else {
+      var reflected = trapHintList.filter(function (h) { return text.indexOf(h) >= 0; }).length;
+      var hintCap = pickedTraps.length > trapHintList.length ? ' (전체 ' + pickedTraps.length + '개 중 상위 ' + trapHintList.length + '개)' : '';
+      if (reflected === trapHintList.length) push('사전 체크 함정 반영', 'pass', '체크 ' + reflected + '/' + trapHintList.length + '개 반영' + hintCap);
+      else push('사전 체크 함정 반영', 'warn', '체크 ' + trapHintList.length + '개 중 ' + reflected + '개만 반영 — 빠진 항목이 있어요' + hintCap);
+    }
+
+    /* 9. 답변 끊김 위험 미리 점검 — 원샷이거나 프롬프트·예상 출력이 길면 단계별 추천 */
+    var riskyCut = (kind === 'oneshot') || L > 22000;
+    if (riskyCut) push('답변 끊김 위험', 'warn', '긴 글은 AI 답변이 중간에 끊길 수 있어요 → 단계별 추천 (' + (kind === 'oneshot' ? '한 번에 생성' : '프롬프트 ' + L.toLocaleString() + '자') + ')');
+    else push('답변 끊김 위험', 'pass', '답변 분량 적정 (' + L.toLocaleString() + '자) — 끊김 위험 낮음');
+
+    /* 10. 문맥(뜻) 정밀 검토 지시 확인 — 킬러 문법이 있을 때 문맥·의미까지 따지라는 지시가 있는지 */
+    var killerGrammar = /suggest|insist|recommend|indicate|evidence|가정법|분사구문|관계사|관계대명사|수동태|사역동사|당위성|should|to부정사|동명사|분사/i;
+    var hasKillerGrammar = killerGrammar.test(raw + ' ' + unit);
+    var hasContextLine = text.indexOf('문맥') >= 0 && text.indexOf('의미') >= 0 && (text.indexOf('제안') >= 0 && text.indexOf('암시') >= 0) && text.indexOf('능동') >= 0;
+    if (!hasKillerGrammar) push('문맥 정밀 검토 지시', 'na', '문맥·의미까지 따질 킬러 문법(suggest·가정법·분사구문 등)이 없어요');
+    else if (kind === 'generate') push('문맥 정밀 검토 지시', 'na', '노트 작성 단계에는 검토 지시가 필요 없어요');
+    else if (hasContextLine) push('문맥 정밀 검토 지시', 'pass', '겉모양뿐 아니라 문맥·의미(제안 vs 암시, 능동 vs 수동)까지 따져 검사 지시 포함');
+    else push('문맥 정밀 검토 지시', 'warn', '킬러 문법이 있는데 문맥·의미까지 따져 검사하라는 지시가 빠져 있어요');
 
     var applicable = items.filter(function (it) { return it.status !== 'na'; });
     var passN = items.filter(function (it) { return it.status === 'pass'; }).length;
@@ -1058,7 +1096,7 @@
       '<span class="pc-k">' + esc(label) + '</span><span class="pc-v">' + valueHtml + '</span></div>';
   }
 
-  /* ---------- 입력 글 실시간 분석 → 단계별 추천 AI (순수 JS · 0원) ---------- */
+  /* ---------- 입력 글 실시간 분석 → 단계별 추천 AI (순수 JS) ---------- */
   function recoConceptFor(kind) {
     if (kind === 'review1' || kind === 'generate') { var pt = activeCopyPart(); if (pt) return pt.text; }
     return String(state.conceptText || '');
@@ -1117,7 +1155,7 @@
     out += '<div class="prompt-actions pc-actions">' +
       '<button type="button" class="btn primary small" id="' + p.copyId + '" data-copy="' + panel + '">' + esc(p.label) + '</button>' +
       '<button type="button" class="btn ghost small pc-inspect-btn" data-pc-inspect="' + panel + '" title="단축키: Alt+I">🔎 프롬프트 검사</button>' +
-      '<span class="hint" id="' + p.hintId + '">약 ' + promptText.length.toLocaleString() + '자 · 무료 횟수 1회</span>' +
+      '<span class="hint" id="' + p.hintId + '">약 ' + promptText.length.toLocaleString() + '자 · 1회</span>' +
       '</div>';
 
     if (state.confirmCopy === panel && !st.ready) {

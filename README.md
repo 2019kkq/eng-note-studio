@@ -18,7 +18,7 @@ eng-note-studio/
 ├── styles.css            # 스튜디오 UI CSS
 ├── render.js             # 노트 JSON → A4 HTML 렌더러 7종 + 인쇄용 NOTE_CSS
 ├── note_ops.js           # 긴 개념 자동 분할 · 파트별 NoteDoc 병합 · 2차 검토 패치 안전 치환 (순수 JS)
-├── trap_check.js         # 0원 단골 어법 함정 사전 체크 (브라우저 규칙 26종 · AI 호출 없음)
+├── trap_check.js         # 단골 어법 함정 사전 체크 (브라우저 규칙 69종 · AI 호출 없음)
 ├── ai_reco.js            # 입력 글 실시간 분석 → 추천 AI(recommendAI) · 끊김 진단 · “이어 쓰기” 프롬프트 (순수 JS · 0원)
 ├── samples.js            # 샘플 체험 데이터 (영어 어법 Part 1~4 · 1차 검토 · 노트 · 2차 검토)
 ├── app.js                # 7단계 흐름 · 복붙 AI 전용 · 프롬프트 조립 · JSON 복구/파싱 · 보관함(localStorage)
@@ -36,7 +36,7 @@ eng-note-studio/
 
 - **2차 검토(`review2`) 패치 전용** — AI가 노트 JSON 전체를 다시 출력하지 않고 `autoFixes: [{ where, section?, path?, before, after, reason }]` 최소 변경 패치만 돌려줘요. 서버 `ctx3`에는 원문 `conceptText`(상한 12,000자, 초과 시 명시 문구)가 함께 들어가 “원문에서 빠진 내용” 검사가 실제로 동작하고, 앱(`note_ops.js` `applyReviewPatches`)이 현재 노트에 정확 치환해요. 못 찾은 패치는 `⚠ 직접 확인 필요`로 투명하게 표시하고, `↩ 패치 적용 되돌리기`로 원래 노트를 복원할 수 있어요. 구형 응답(수정된 `note` 전체 포함)도 호환됩니다.
 - **긴 개념 자동 분할·병합** — 원문이 **2,500자**를 넘으면 문단·소제목·문장 경계로 자동 분할(파트당 최대 2,400자). 복붙 AI는 파트 선택 바로 파트별 프롬프트를 복사·적용하고 모두 모이면 하나의 `NoteDoc`으로 자동 병합(PART 번호 재정렬·중복 블록/OX/치트시트 정리). 원문이 상한을 넘으면 프롬프트에 `잘렸어요` 표시를 붙여 조용히 자르지 않아요.
-- **AI 비용 0원 사전 체크** — 1단계에서 입력 즉시 `trap_check.js`가 가정법 `If I was` · 감정분사 혼동 · `with + O + 분사` · `Neither A nor B` 수일치 · `most of them` 콤마 · be/감각동사+부사 · 사역동사/5형식 수동태 · 당위성 `(should)` · 관계대명사 · 현수분사 등 26개 패턴을 의심 포인트로 보여 줘요. 체크한 항목은 1차 검토 프롬프트(참고 포인트)로 넘어갑니다. 오탐 가능성을 함께 안내합니다.
+- **AI 비용 0원 사전 체크** — 1단계에서 입력 즉시 `trap_check.js`가 가정법 `If I was` · 감정분사 혼동 · `with + O + 분사` · `Neither A nor B` 수일치 · `most of them` 콤마 · be/감각동사+부사 · 사역동사/5형식 수동태 · 당위성 `(should)` · 관계대명사 · 현수분사 등 **69개 패턴**을 의심 포인트로 보여 줘요. 체크한 항목은 1차 검토 프롬프트(참고 포인트)로 넘어갑니다. 오탐 가능성을 함께 안내합니다.
 - **마무리** — 표지 `핵심 수정` 칸은 한 줄 최대 4칸(`Math.min(n,4)`)으로 줄바꿈, 7단계에 `‘배경 그래픽’` 켜기 안내, 보관함 모달에 **JSON 백업 내보내기 / JSON 불러오기(중복 id 합치기)** 추가.
 
 ---
@@ -212,3 +212,12 @@ python3 -m http.server 8787
 - 5종 프롬프트(한 번에 생성·`review1`·`generate`·`review2`·이어 쓰기) 모두 ```` ```json ```` 코드블록 하나 안에만 출력하라는 지시와 “코드블록 밖에는 어떤 설명 문장도 쓰지 마세요”를 포함 · 구버전 “코드펜스 없이”·“마크다운 코드펜스(```)나” 0건
 - `🔎 프롬프트 검사`: 4종 모두 누락·주의 0건(통과 5~7 / 적용 5~7) · 형식 항목 상세에 “```json 코드블록 지시 확인” 표시 · 코드블록 지시가 빠진 프롬프트는 “복사 버튼용 ```json 코드블록 출력 지시가 빠져 있어요” 주의로 걸러냄
 - `tryParseJson`: 단일 ```` ```json ```` 코드블록 응답 + 앞뒤에 잡담이 붙은 코드블록 응답 모두 정상 파싱 (4/4) · `api/note.js` `extractJson` 코드펜스·앞뒤 설명 테스트도 37/37에 포함 통과
+
+### 0원 사전 체크 69개 업그레이드 · '무료' 표현 정리 · 프롬프트 검사 10항목 (2026-12-29)
+- 스크립트·스크린샷: `work/_engnote_traps_verify/` (`unit_traps.js`, `verify_traps.py`, `shots/`)
+- **trap_check.js 26개 → 69개 패턴** — 수능 어법 29번·고등 내신 최빈출 함정만 엄선: 수일치(each/every·both A and B·there are + 단수) · 수동태/자동사(be consisted of·was occurred·was disappeared·married with·entered into) · 시제·가정법(시간·조건 부사절 will·had better to·It is time + 현재·wish + 현재·as if was·have/had + 과거형) · 준동사(look forward to / object to / devote to + 동사원형·be used to + 원형·used to -ing·동명사 전용/to부정사 전용 동사·worth to·no use/cannot help to·allow/tell + to 목적어 누락·prevent from to·spend 시간 to·have difficulty to) · 전치사(despite of·because of + 절·during + 기간·discuss about·resemble with·reach at·approach to·explain me the) · 관계사(comma that·the thing what·reason is because·prep if) · 비교(이중 비교급·as taller as·prefer/superior than·very better·much important·too tired that·too many money·another books·almost of·double negative·Not only 도치·lie/lay) · 5형식(make/keep/find + O + -ly·be made/kept/found + -ly)
+- **사용자 622자 테스트 글 숨은 함정 6/6 적중**: 기존 3곳(If I was · wish I was · If it will) → `made him to rewrite`(사역동사 to) · `was made cleanly`(5형식 수동태 부사) · `evidence suggested that the suspect be`(무생물 주어 suggest + 동사원형)까지 모두 포착
+- **오탐 방지**: 정상 문장 157개 + 추가 134문장(총 291문장) 오탐 0건 · `suggest_that_s`는 evidence·study·this 등 무생물 주어(암시 뜻)의 직설법을 오탐하지 않게 보완 · `if_would`는 간접의문문(I don't know if he will ~)을 제외
+- **'무료'·'0원' 표현 정리** — 화면 노출 텍스트(`index.html`·`app.js`·`ai_reco.js`·`trap_check.js`)에서 `무료` 0건, `0원` 0건 (예: `무료 1회` → `1회`, `의심 4곳 · AI 0원` → `의심 4곳 · 로컬 규칙`, `AI 부르기 전 0원 사전 체크` → `AI 부르기 전 사전 체크`)
+- **`🔎 프롬프트 검사` 7 → 10항목**: ⑧ 사전 체크 함정 반영(`체크 4/4개 반영`, 빠지면 주의) · ⑨ 답변 끊김 위험 미리 점검(원샷·긴 프롬프트 → `긴 글은 AI 답변이 중간에 끊길 수 있어요 → 단계별 추천`) · ⑩ 문맥(뜻) 정밀 검토 지시 확인. `buildReview1Prompt`·`buildReview2Prompt`·`buildOneShotPrompt`에 “겉모양뿐 아니라 문맥·의미(예: suggest의 제안 vs 암시, 능동 vs 수동)까지 따져 검사하라” 한 줄 추가, 한 번에 생성 프롬프트에도 사전 체크 참고 포인트 반영
+- **검수 결과**: `unit_traps.js` 5/5 PASS(69개 패턴 positive 전부 적중 · 정상 문장 157개 오탐 0 · 622자 6/6 · 814자 4/4) · `unit_node.js` 37/37 · `unit_copyonly.js` 16/16 · `test_note_unit.js` 16/16 · `verify_codeblock.py` 70/70 · `e2e_copyonly.py` 368/368 · `verify_traps.py` 52/52 (1280px·390px)
