@@ -884,6 +884,99 @@
     });
   }
 
+  /* ---------- STEP 2 · 디자인 크게 보기 모달 ---------- */
+  var previewDesign = null;
+  var dzLastFocus = null;
+  var CIRCLED = '①②③④⑤⑥⑦⑧⑨⑩';
+  function dzCardFor(d) { return $('#designGrid .design-card[data-design="' + d + '"]'); }
+  function dzDoc() {
+    return (state.note && Array.isArray(state.note.sections) && state.note.sections.length) ? state.note : SAMPLE.note;
+  }
+  function renderDesignPreview(d) {
+    var modal = $('#designPreviewModal'); if (!modal || modal.hidden) return;
+    var order = NoteRender.DESIGN_ORDER;
+    var i = order.indexOf(d); if (i < 0) i = 0;
+    previewDesign = order[i];
+    var card = dzCardFor(previewDesign);
+    var nameEl = card ? card.querySelector('.dm-name') : null;
+    var name = nameEl ? nameEl.textContent.trim() : NoteRender.DESIGN_NAMES[previewDesign];
+    var feats = card ? $$('.dm-feats span', card).map(function (s) { return s.textContent.trim(); }) : [];
+    var tagEl = card ? card.querySelector('.dm-tag') : null;
+    $('#dzNum').textContent = CIRCLED.charAt(i) || String(i + 1);
+    $('#dzTitle').textContent = name;
+    var tag = $('#dzTag');
+    if (tag) {
+      if (tagEl) { tag.textContent = tagEl.textContent.trim(); tag.hidden = false; }
+      else { tag.textContent = ''; tag.hidden = true; }
+    }
+    $('#dzFeat').textContent = feats.join(' · ');
+    $('#dzCount').textContent = (i + 1) + ' / ' + order.length;
+    var sheet = $('#dzSheet');
+    sheet.className = 'sheet design-' + previewDesign;
+    sheet.dataset.design = previewDesign;
+    sheet.innerHTML = NoteRender.renderNoteInner(dzDoc(), previewDesign);
+    var vp = $('#dzViewport'); if (vp) vp.scrollTop = 0;
+    fitDesignPreview();
+    if (document.fonts && document.fonts.ready) {
+      document.fonts.ready.then(function () {
+        var m = $('#designPreviewModal'); if (m && !m.hidden) fitDesignPreview();
+      });
+    }
+  }
+  function fitDesignPreview() {
+    var modal = $('#designPreviewModal'); if (!modal || modal.hidden) return;
+    var vp = $('#dzViewport'), frame = $('#dzFrame'), scaler = $('#dzScaler'), sheet = $('#dzSheet');
+    if (!vp || !frame || !scaler || !sheet || !sheet.innerHTML) return;
+    var cs = window.getComputedStyle(vp);
+    var padL = parseFloat(cs.paddingLeft) || 0, padR = parseFloat(cs.paddingRight) || 0;
+    var avail = vp.clientWidth - padL - padR;
+    if (!(avail > 0)) return;
+    var sheetW = 794;
+    var sheetH = sheet.offsetHeight || Math.round(sheetW * 297 / 210);
+    var s = Math.min(1, avail / sheetW);
+    if (!(s > 0)) s = 0.1;
+    scaler.style.transform = 'scale(' + s + ')';
+    frame.style.width = Math.round(sheetW * s) + 'px';
+    frame.style.height = Math.round(sheetH * s) + 'px';
+  }
+  function openDesignPreview(d) {
+    var modal = $('#designPreviewModal'); if (!modal) return;
+    if (!isDesign(d)) d = state.design;
+    closeGuide(); closeLibrary();
+    dzLastFocus = document.activeElement;
+    previewDesign = d;
+    modal.hidden = false;
+    document.body.classList.add('dz-lock');
+    renderDesignPreview(d);
+    setTimeout(fitDesignPreview, 50);
+    var card = $('#dzCard'); if (card && card.focus) { try { card.focus({ preventScroll: true }); } catch (e) { card.focus(); } }
+  }
+  function closeDesignPreview() {
+    var modal = $('#designPreviewModal'); if (!modal || modal.hidden) return;
+    modal.hidden = true;
+    document.body.classList.remove('dz-lock');
+    previewDesign = null;
+    if (dzLastFocus && dzLastFocus.focus) { try { dzLastFocus.focus({ preventScroll: true }); } catch (e) {} }
+    dzLastFocus = null;
+  }
+  function stepDesignPreview(dir) {
+    if (!previewDesign) return;
+    var order = NoteRender.DESIGN_ORDER;
+    var i = order.indexOf(previewDesign); if (i < 0) i = 0;
+    var ni = (i + dir + order.length) % order.length;
+    renderDesignPreview(order[ni]);
+  }
+  function applyDesignFromPreview() {
+    if (!previewDesign) return;
+    var d = previewDesign;
+    var changed = d !== state.design;
+    state.design = d; savePrefs();
+    if (!state.sample) resetFromDesign();
+    renderStep2();
+    closeDesignPreview();
+    toast(changed ? ('🎨 ' + NoteRender.DESIGN_NAMES[d] + ' 선택 — 5단계에서 이 구조로 노트를 써요') : ('🎨 ' + NoteRender.DESIGN_NAMES[d] + ' — 이미 선택된 디자인이에요'));
+  }
+
   /* ---------- 공통 조각 ---------- */
   function summaryChips() {
     var c = [];
@@ -2128,12 +2221,28 @@
 
     /* STEP 2 */
     $('#designGrid').addEventListener('click', function (e) {
+      var zb = e.target.closest('.dz-btn');
+      if (zb) { e.preventDefault(); e.stopPropagation(); openDesignPreview(zb.dataset.zoom); return; }
       var card = e.target.closest('.design-card'); if (!card) return;
       var d = card.dataset.design; if (d === state.design) return;
       state.design = d; savePrefs();
       if (!state.sample) resetFromDesign();
       renderStep2();
       toast('🎨 ' + NoteRender.DESIGN_NAMES[d] + ' 선택 — 5단계에서 이 구조로 노트를 써요');
+    });
+    /* STEP 2 · 크게 보기 모달 */
+    $('#designPreviewModal').addEventListener('click', function (e) {
+      if (e.target && e.target.dataset && e.target.dataset.dzClose) closeDesignPreview();
+    });
+    $('#dzClose').addEventListener('click', closeDesignPreview);
+    $('#dzPrev').addEventListener('click', function () { stepDesignPreview(-1); });
+    $('#dzNext').addEventListener('click', function () { stepDesignPreview(1); });
+    $('#dzSelect').addEventListener('click', applyDesignFromPreview);
+    document.addEventListener('keydown', function (e) {
+      var m = $('#designPreviewModal'); if (!m || m.hidden) return;
+      if (e.key === 'Escape') { e.preventDefault(); closeDesignPreview(); return; }
+      if (e.key === 'ArrowLeft') { e.preventDefault(); stepDesignPreview(-1); return; }
+      if (e.key === 'ArrowRight') { e.preventDefault(); stepDesignPreview(1); return; }
     });
     $('#backTo1').addEventListener('click', function () { goStep(1); });
     $('#toStep3').addEventListener('click', function () { state.maxStep = Math.max(state.maxStep, 3); goStep(3); });
@@ -2253,7 +2362,7 @@
     });
 
     window.addEventListener('afterprint', function () { $('#printPortal').innerHTML = ''; document.title = '영어 AI 노트 스튜디오 — 7단계 검수형 노트 제작'; });
-    window.addEventListener('resize', debounce(function () { scaleThumbs(); fitPreview(); }, 120));
+    window.addEventListener('resize', debounce(function () { scaleThumbs(); fitPreview(); fitDesignPreview(); }, 120));
     if (window.ResizeObserver) {
       try { new ResizeObserver(function () { fitPreview(); }).observe($('#pvViewport')); } catch (e) {}
     }

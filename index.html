@@ -125,6 +125,7 @@
         <p>실제 완성 모습을 축소한 미리보기예요. 완성 후에도 <b>재생성 없이</b> 디자인 8종을 바로 갈아끼울 수 있어요. 같은 노트 JSON 하나로 모든 디자인이 그려져요.</p>
       </div>
       <div class="design-grid" id="designGrid">
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="goodnote" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="goodnote"></div></div>
           <div class="design-meta">
@@ -133,6 +134,9 @@
             <div class="dm-feats"><span>5mm 모눈종이</span><span>마스킹 테이프</span><span>손글씨 제목</span><span>열린 레이아웃</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="goodnote" aria-label="굿노트 모눈종이 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="textbook" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="textbook"></div></div>
           <div class="design-meta">
@@ -141,6 +145,9 @@
             <div class="dm-feats"><span>스파인 바</span><span>큰 파트 번호</span><span>얇은 구분선</span><span>2열 정리</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="textbook" aria-label="깔끔 교과서 요약 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="cheat" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="cheat"></div></div>
           <div class="design-meta">
@@ -149,6 +156,9 @@
             <div class="dm-feats"><span>2쪽 초압축</span><span>네온옐로 스트립</span><span>10초 스캔</span><span>OX 체크</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="cheat" aria-label="시험 직전 암기 치트시트 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="infographic" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="infographic"></div></div>
           <div class="design-meta">
@@ -157,6 +167,9 @@
             <div class="dm-feats"><span>딥그린 마스트헤드</span><span>오커 골드</span><span>대형 넘버링</span><span>틴트 스트립</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="infographic" aria-label="딥그린 인포그래픽 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="sage_grammar" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="sage_grammar"></div></div>
           <div class="design-meta">
@@ -165,6 +178,9 @@
             <div class="dm-feats"><span>딥세이지 헤더</span><span>미세 모눈</span><span>테라코타 강조</span><span>열린 2단</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="sage_grammar" aria-label="세이지 어법 끝 정리 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="core_point" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="core_point"></div></div>
           <div class="design-meta">
@@ -173,6 +189,9 @@
             <div class="dm-feats"><span>아치 헤더</span><span>4색 펜</span><span>2단 구분선</span><span>CORE POINT</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="core_point" aria-label="CORE POINT 2단 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="flowchart" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="flowchart"></div></div>
           <div class="design-meta">
@@ -181,6 +200,9 @@
             <div class="dm-feats"><span>노드 연결</span><span>화살표</span><span>라벨 필</span><span>빨간 밑줄 결론</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="flowchart" aria-label="플로우차트 손필기 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
+        <div class="design-cell">
         <button type="button" class="design-card" data-design="cornell" aria-pressed="false">
           <div class="thumb"><div class="thumb-inner" data-thumb="cornell"></div></div>
           <div class="design-meta">
@@ -189,6 +211,8 @@
             <div class="dm-feats"><span>가로 줄노트</span><span>키워드 큐</span><span>복습 체크 3칸</span><span>SUMMARY</span></div>
           </div>
         </button>
+        <button type="button" class="dz-btn" data-zoom="cornell" aria-label="코넬 복습 노트 크게 보기" title="크게 보기">🔍 크게 보기</button>
+        </div>
       </div>
       <p class="hint mt14">선택한 디자인은 5단계 노트 작성 때 구조에 반영되고, 7단계 완성 화면에서 언제든 바로 바꿀 수 있어요.</p>
     </div>
@@ -421,6 +445,39 @@
       <p class="usage-footnote">모든 처리는 이 브라우저 안에서만 돼요 — 서버 전송·API 호출 없음. AI 답변을 직접 복사해 붙여넣는 방식이라 ChatGPT · Claude의 사용 한도만 써요.</p>
     </div>
     <div class="usage-actions"><button type="button" class="btn primary" id="guideDone">닫기</button></div>
+  </div>
+</div>
+
+<!-- 디자인 크게 보기 모달 (STEP 2) -->
+<div class="modal dz-modal" id="designPreviewModal" hidden>
+  <div class="modal-backdrop" data-dz-close="1"></div>
+  <div class="dz-card" id="dzCard" role="dialog" aria-modal="true" aria-labelledby="dzTitle" tabindex="-1">
+    <div class="dz-head">
+      <div class="dz-head-main">
+        <div class="dz-title-row">
+          <span class="dz-num" id="dzNum">①</span>
+          <h3 class="dz-title" id="dzTitle">굿노트 모눈종이</h3>
+          <span class="dz-tag" id="dzTag" hidden></span>
+        </div>
+        <p class="dz-feat" id="dzFeat">5mm 모눈종이 · 마스킹 테이프 · 손글씨 제목</p>
+      </div>
+      <div class="dz-ctrl">
+        <div class="dz-nav">
+          <button type="button" class="btn ghost small" id="dzPrev">← 이전</button>
+          <span class="dz-count" id="dzCount" aria-live="polite">1 / 8</span>
+          <button type="button" class="btn ghost small" id="dzNext">다음 →</button>
+        </div>
+        <button type="button" class="btn primary small" id="dzSelect">✓ 이 디자인으로 선택</button>
+        <button type="button" class="icon-btn" id="dzClose" aria-label="닫기">✕</button>
+      </div>
+    </div>
+    <div class="dz-viewport" id="dzViewport">
+      <div class="dz-frame" id="dzFrame">
+        <div class="dz-scaler" id="dzScaler">
+          <div class="sheet design-goodnote" id="dzSheet" data-design="goodnote"></div>
+        </div>
+      </div>
+    </div>
   </div>
 </div>
 
