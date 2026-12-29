@@ -6,6 +6,8 @@
             trapCount, trapCategories, keywords, long, parts, step }
        · oneshot은 6가지 신호(분량·함정·킬러 문법·구조 밀도·디자인 복잡도·영어 비중)를
          점수화해 승리 요인과 (Claude N : ChatGPT M) 점수를 reason에 담는다.
+   · recommendDesign(conceptText, traps) — 입력 글 특징(분량·파트·함정·절차/비교/공식/복습 표현)을
+     점수화해 8종 디자인 중 1위 추천 + 이유 1줄 + 2위 참고를 돌려준다.
    · buildContinuePrompt(partialText) — AI 답변이 중간에 끊겼을 때 "이어서 써 줘" 1줄 프롬프트
    · diagnoseJson(raw, errMessage) / looksTruncated(raw, errMessage) — JSON 실패 진단
    · aiTargetUrl('chatgpt'|'claude'), AI_LABELS, aiLabel()
@@ -270,6 +272,235 @@
     return { review: review, generate: generate, reason: reason, length: review.length, trapCount: review.trapCount, keywords: review.keywords };
   }
 
+  /* ============================================================
+     개념 글 특징 → 8종 디자인 자동 추천 (순수 함수)
+     ① 플로우차트   : 절차·판별 순서 표현(→·단계·먼저·확인·판별·분사구문·동사 찾기·규칙)
+     ② 세이지 어법  : 사전 체크 함정 >= 3곳 또는 오류·예외·어법 중심(suggest·가정법·수동태·수일치·자동사·오답·함정)
+     ③ CORE POINT   : 비교·대조(vs·차이·구분·반면·비교·능동/수동) 강함
+     ④ 교과서 요약  : 장문(>= 1800자) 또는 4파트 이상 종합 정리
+     ⑤ 인포그래픽   : 중~장문(>= 1100자) + 파트 3개 이상 + 구조 목록 많음
+     ⑥ 치트시트     : 초단문(<= 420자) 압축 공식·암기 위주 (함정 <= 2)
+     ⑦ 코넬 복습    : 복습·질문·암기형(예)·핵심·요약·기억·중요·주의) + 적정 길이(420~1400자)
+     ⑧ 굿노트       : 기본/그 외 (짧은 필기·빈 입력 포함)
+     ============================================================ */
+  var DESIGN_ORDER = ['goodnote', 'textbook', 'cheat', 'infographic', 'sage_grammar', 'core_point', 'flowchart', 'cornell'];
+  var DESIGN_NAMES = {
+    goodnote: '굿노트 모눈종이', textbook: '깔끔 교과서 요약', cheat: '시험 직전 치트시트',
+    infographic: '딥그린 인포그래픽', sage_grammar: '세이지 어법 끝 정리', core_point: 'CORE POINT 2단',
+    flowchart: '플로우차트 손필기', cornell: '코넬 복습 노트'
+  };
+  var DESIGN_CIRCLED = ['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧'];
+  /* 동점이면 이 순서(구체적인 규칙 → 기본값 굿노트)로 1위를 정한다 */
+  var DESIGN_TIE_PRIORITY = ['flowchart', 'sage_grammar', 'core_point', 'textbook', 'infographic', 'cheat', 'cornell', 'goodnote'];
+
+  var PROC_ARROW_RE = /→|⟶|⇒|->|➔|➡/g;
+  /* 절차 강한 표현 vs 보조 표현(확인·규칙은 흔해서 보조 신호로만 더한다) */
+  var PROC_STRONG_RE = /단계|먼저|판별|동사\s*찾기|분사구문|절차|순서/g;
+  var PROC_WEAK_RE = /확인|규칙|조건|경우|다음으로|그\s*다음/g;
+  var PROC_SPECIAL_RE = /판별|동사\s*찾기|분사구문|단계/;
+  var ERR_TERM_RE = /suggest|insist|recommend|가정법|수동태|수일치|자동사|오답|함정|예외|어법|혼동|헷갈|틀리|잘못|오류/gi;
+  var CMP_TERM_RE = /\bvs\.?(?=\s|$)|↔|대조|반면|차이|구별|구분|달리(?!기)|비교|능동\s*[\/·과와]\s*수동|반대로/gi;
+  var CMP_SPECIAL_RE = /\bvs\.?(?=\s|$)|↔|능동\s*[\/·과와]\s*수동/i;
+  var FORMULA_TERM_RE = /공식|암기|외우|패턴|꼴|한\s*줄|정리하면|OX|O\/X|○\/×|비법|공식화|10초/g;
+  var REVIEW_TERM_RE = /예\s*\)|예\s*:|핵심|요약|기억|복습|질문|중요(?!한)|주의(?!하|를|력)/g;
+
+  function countMatches(re, text) {
+    var m = String(text || '').match(re);
+    return m ? m.length : 0;
+  }
+  function distinctMatches(re, text, max) {
+    var m = String(text || '').match(re) || [];
+    var out = [];
+    for (var i = 0; i < m.length && out.length < (max || 3); i++) {
+      var s = String(m[i]).replace(/\s+/g, ' ').trim();
+      if (s && out.indexOf(s) < 0) out.push(s);
+    }
+    return out;
+  }
+  /* 파트 수 = 눈에 보이는 파트 머리말 개수 vs 2,400자 기준 자동 분할 수 중 큰 값 */
+  function designPartCount(text, len) {
+    var lines = String(text || '').split(/\r?\n/);
+    var count = 0;
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i].trim();
+      if (!ln) continue;
+      if (/^(?:\[\s*)?(?:part|PART|Part)\s*\d+\b/.test(ln)) count++;
+      else if (/^제\s*\d+\s*(?:단원|장|절|강)\b/.test(ln)) count++;
+      else if (/^#{1,6}\s+\S/.test(ln)) count++;
+      else if (/^\[\s*[^\[\]\n]{1,40}\s*\]\s*$/.test(ln)) count++;
+    }
+    var sizeParts = len > 2400 ? Math.max(2, Math.ceil(len / 2400)) : 1;
+    return Math.max(1, count, sizeParts);
+  }
+
+  /**
+   * 입력 개념 글에 어울리는 디자인 1종을 추천한다(순수 함수).
+   * @param {string} conceptText 개념 원문
+   * @param {Array|Object|number|null} traps 사전 체크 결과(생략 시 TrapCheck로 자동 계산)
+   * @returns {{design:string,name:string,index:number,circled:string,reason:string,
+   *            second:?{design:string,name:string,index:number,circled:string,score:number,reason:string},
+   *            scores:Object,empty:boolean,length:number,partCount:number,trapCount:number,
+   *            keywords:string[],signals:Object}}
+   */
+  function recommendDesign(conceptText, traps) {
+    var text = String(conceptText == null ? '' : conceptText);
+    var len = text.trim().length;
+    var ti = trapInfo(traps, text);
+    var trapCount = ti.count;
+    var kws = keywordHits(text);
+    var scores = { goodnote: 0, textbook: 0, cheat: 0, infographic: 0, sage_grammar: 0, core_point: 0, flowchart: 0, cornell: 0 };
+    var signals = {
+      length: len, partCount: 0, trapCount: trapCount, arrowCount: 0, procStrong: 0, procWeak: 0,
+      errCount: 0, cmpCount: 0, formulaCount: 0, reviewCount: 0, listCount: 0
+    };
+
+    if (!len) {
+      scores.goodnote = 1;
+      return {
+        design: 'goodnote', name: DESIGN_NAMES.goodnote, index: 1, circled: DESIGN_CIRCLED[0],
+        reason: '개념을 입력하면 글 특징에 맞춰 추천해 드려요',
+        second: null, scores: scores, empty: true, length: 0, partCount: 0, trapCount: 0, keywords: [], signals: signals
+      };
+    }
+
+    var partCount = designPartCount(text, len);
+    var sf = structureStats(text);
+    var listCount = sf.listCount;
+    var arrowCount = countMatches(PROC_ARROW_RE, text);
+    var procStrong = countMatches(PROC_STRONG_RE, text);
+    var procWeak = countMatches(PROC_WEAK_RE, text);
+    var procCore = arrowCount + procStrong;
+    var procCount = procCore + procWeak;
+    var procSpecial = PROC_SPECIAL_RE.test(text);
+    var errCount = countMatches(ERR_TERM_RE, text);
+    var cmpCount = countMatches(CMP_TERM_RE, text);
+    var cmpSpecial = CMP_SPECIAL_RE.test(text);
+    var formulaCount = countMatches(FORMULA_TERM_RE, text);
+    var reviewCount = countMatches(REVIEW_TERM_RE, text);
+    signals = {
+      length: len, partCount: partCount, trapCount: trapCount, arrowCount: arrowCount,
+      procStrong: procStrong, procWeak: procWeak, errCount: errCount, cmpCount: cmpCount,
+      formulaCount: formulaCount, reviewCount: reviewCount, listCount: listCount
+    };
+
+    /* ① 플로우차트 손필기 — 절차·판별 순서 표현(보조 표현은 화살표·강한 표현이 있을 때만 보탬) */
+    var fs = 0;
+    if (arrowCount >= 2) fs += 4; else if (arrowCount === 1) fs += 2;
+    if (procStrong >= 3) fs += 4; else if (procStrong >= 1) fs += 2;
+    if (procCore >= 1) {
+      if (procWeak >= 4) fs += 2; else if (procWeak >= 1) fs += 1;
+      if (procSpecial && procCore + procWeak >= 2) fs += 1;
+    }
+    scores.flowchart = fs;
+
+    /* ② 세이지 어법 끝 정리 — 함정 >= 3곳 또는 오류·예외·어법 중심 */
+    var sg = 0;
+    if (trapCount >= 5) sg += 6; else if (trapCount >= 3) sg += 5; else if (trapCount >= 2) sg += 2; else if (trapCount >= 1) sg += 1;
+    if (errCount >= 4) sg += 4; else if (errCount >= 2) sg += 3; else if (errCount >= 1) sg += 1;
+    if (trapCount >= 3 && errCount >= 1) sg += 1;
+    scores.sage_grammar = sg;
+
+    /* ③ CORE POINT 2단 — 비교·대조 강함 */
+    var cp = 0;
+    if (cmpCount >= 5) cp += 6; else if (cmpCount >= 3) cp += 5; else if (cmpCount >= 2) cp += 3; else if (cmpCount >= 1) cp += 1;
+    if (cmpSpecial && cmpCount >= 1) cp += 1;
+    scores.core_point = cp;
+
+    /* ④ 깔끔 교과서 요약 — 장문(>= 1800자) 또는 4파트 이상 종합 정리 */
+    var tb = 0;
+    if (len >= 2500) tb += 8; else if (len >= 1800) tb += 6;
+    if (partCount >= 4) tb += 5; else if (partCount === 3 && len >= 1800) tb += 1;
+    if (len >= 1800 && listCount >= 8) tb += 1;
+    scores.textbook = tb;
+
+    /* ⑤ 딥그린 인포그래픽 — 중~장문(>= 1100자) + 파트 3개 이상 + 구조 목록 많음 */
+    var ig = 0;
+    if (len >= 1100 && partCount >= 3) {
+      ig += 5;
+      if (len >= 1800) ig += 2; else if (len >= 1400) ig += 1;
+      if (listCount >= 8) ig += 4; else if (listCount >= 4) ig += 3; else if (listCount >= 1) ig += 1;
+      if (listCount >= 4) ig += 1;
+    }
+    scores.infographic = ig;
+
+    /* ⑥ 시험 직전 치트시트 — 초단문(<= 420자) 압축 공식·암기 위주 (함정 <= 2) */
+    var ch = 0;
+    if (len <= 420 && trapCount <= 2 && formulaCount >= 1) {
+      ch += 4;
+      if (formulaCount >= 3) ch += 5; else ch += 3;
+      if (len <= 250) ch += 1;
+    }
+    scores.cheat = ch;
+
+    /* ⑦ 코넬 복습 노트 — 복습·질문·암기형 표현 + 적정 길이(420~1400자) */
+    var co = 0;
+    if (len >= 420 && len <= 1400 && reviewCount >= 2) {
+      co += reviewCount >= 4 ? 5 : 4;
+      if (/[?？]/.test(text) || /(?:^|\n)\s*Q[.:]/i.test(text)) co += 1;
+    }
+    scores.cornell = co;
+
+    /* ⑧ 굿노트 모눈종이 — 기본/그 외 (짧은 필기 포함) */
+    var gn = 2;
+    if (len < 420) gn += 1;
+    if (len < 100) gn += 1;
+    scores.goodnote = gn;
+
+    /* 1위(동점이면 DESIGN_TIE_PRIORITY 순서), 2위 참고 */
+    var best = DESIGN_TIE_PRIORITY[0], bestScore = -1;
+    for (var i = 0; i < DESIGN_TIE_PRIORITY.length; i++) {
+      var k = DESIGN_TIE_PRIORITY[i];
+      if (scores[k] > bestScore) { best = k; bestScore = scores[k]; }
+    }
+    var secondKey = '', secondScore = -1;
+    for (var j = 0; j < DESIGN_TIE_PRIORITY.length; j++) {
+      var k2 = DESIGN_TIE_PRIORITY[j];
+      if (k2 === best) continue;
+      if (scores[k2] > secondScore) { secondKey = k2; secondScore = scores[k2]; }
+    }
+
+    var procSample = distinctMatches(PROC_ARROW_RE, text, 1)
+      .concat(distinctMatches(PROC_STRONG_RE, text, 2), distinctMatches(PROC_WEAK_RE, text, 1))
+      .filter(function (v, idx, arr) { return arr.indexOf(v) === idx; }).slice(0, 3).join(' · ');
+    var errSample = distinctMatches(ERR_TERM_RE, text, 3).map(function (s) { return s.toLowerCase(); }).join('/');
+    var cmpSample = distinctMatches(CMP_TERM_RE, text, 3).join('/');
+    var reviewSample = distinctMatches(REVIEW_TERM_RE, text, 3).join('/');
+
+    var reasons = {};
+    reasons.flowchart = '절차·판별 표현 ' + procCount + '개' + (procSample ? '(' + procSample + ')' : '') +
+      ' → 순서대로 따라가는 플로우차트 손필기가 잘 맞아요';
+    reasons.sage_grammar = (trapCount >= 1 ? '사전 체크 함정 ' + trapCount + '곳' : '어법 포인트 ' + errCount + '개') +
+      (errSample ? ' · ' + errSample : '') + ' → 오답 강조가 강한 세이지 어법 끝 정리가 잘 맞아요';
+    reasons.core_point = '비교·대조 표현 ' + cmpCount + '개' + (cmpSample ? '(' + cmpSample + ')' : '') +
+      ' → 2단으로 나눠 비교하는 CORE POINT가 잘 맞아요';
+    reasons.textbook = '장문 ' + len.toLocaleString() + '자' + (partCount >= 4 ? ' · ' + partCount + '파트' : '') +
+      ' 종합 정리 → 차분한 깔끔 교과서 요약이 잘 맞아요';
+    reasons.infographic = len.toLocaleString() + '자 · ' + partCount + '파트 · 목록/항목 ' + listCount +
+      '개 → 한눈에 들어오는 딥그린 인포그래픽이 잘 맞아요';
+    reasons.cheat = '짧고 압축된 ' + len.toLocaleString() + '자 · 공식·암기 표현 ' + formulaCount +
+      '개 → 시험 직전 치트시트가 딱이에요';
+    reasons.cornell = len.toLocaleString() + '자 · 복습·핵심 표현 ' + reviewCount + '개' +
+      (reviewSample ? '(' + reviewSample + ')' : '') + ' → 키워드 큐로 되짚는 코넬 복습 노트가 잘 맞아요';
+    reasons.goodnote = len <= 420
+      ? '짧은 필기 ' + len.toLocaleString() + '자 — 부담 없이 자유롭게 정리하는 굿노트 모눈종이가 잘 맞아요'
+      : len.toLocaleString() + '자 개념 — 뚜렷한 절차·비교·함정 신호가 적어 자유로운 굿노트 모눈종이가 잘 맞아요';
+
+    var bestIdx = DESIGN_ORDER.indexOf(best);
+    var second = null;
+    if (secondKey && secondScore >= 3) {
+      var sIdx = DESIGN_ORDER.indexOf(secondKey);
+      second = {
+        design: secondKey, name: DESIGN_NAMES[secondKey], index: sIdx + 1,
+        circled: DESIGN_CIRCLED[sIdx], score: secondScore, reason: reasons[secondKey]
+      };
+    }
+    return {
+      design: best, name: DESIGN_NAMES[best], index: bestIdx + 1, circled: DESIGN_CIRCLED[bestIdx],
+      reason: reasons[best], second: second, scores: scores, empty: false,
+      length: len, partCount: partCount, trapCount: trapCount, keywords: kws.slice(), signals: signals
+    };
+  }
+
   /* ---------- AI 답변 끊김(절단) 진단 ---------- */
   function stripFencesLite(raw) {
     var t = String(raw == null ? '' : raw).replace(/^\uFEFF/, '').trim();
@@ -364,7 +595,8 @@
     AI_TARGETS: AI_TARGETS, AI_LABELS: AI_LABELS, KEYWORDS: KEYWORDS,
     LONG_CHARS: LONG_CHARS, HEAVY_TRAPS: HEAVY_TRAPS,
     ONESHOT_DESIGN_TAGS: ONESHOT_DESIGN_TAGS,
-    recommendAI: recommendAI, recommendCombo: recommendCombo,
+    DESIGN_ORDER: DESIGN_ORDER, DESIGN_NAMES: DESIGN_NAMES, DESIGN_CIRCLED: DESIGN_CIRCLED,
+    recommendAI: recommendAI, recommendCombo: recommendCombo, recommendDesign: recommendDesign,
     structureStats: structureStats, engLetterRatio: engLetterRatio,
     aiTargetUrl: aiTargetUrl, aiLabel: aiLabel, normAi: normAi,
     buildContinuePrompt: buildContinuePrompt,

@@ -792,15 +792,36 @@
     var r = combo.review, g = combo.generate;
     var meta = '이 글 ' + combo.length.toLocaleString() + '자 · 문단 ' + r.paragraphs + ' · 문장 ' + r.sentences +
       ' · 함정 ' + combo.trapCount + '곳' + (combo.keywords.length ? ' · 키워드 ' + combo.keywords.slice(0, 4).join('/') : '');
+    var dr = designRecoNow();
     el.hidden = false;
     el.dataset.review = r.primary; el.dataset.generate = g.primary;
+    if (dr) el.dataset.designReco = dr.design; else delete el.dataset.designReco;
     el.innerHTML = '<div class="ac-head"><span class="ac-title">🎯 이 글에 어울리는 AI 조합</span><span class="ac-meta">' + esc(meta) + '</span></div>' +
       '<div class="ac-badges">' +
         '<span class="ac-badge ' + esc(r.primary) + '">🔍 검토(1차·2차): <b>' + esc(r.label) + ' 추천</b></span>' +
         '<span class="ac-badge ' + esc(g.primary) + '">✍️ 노트 작성: <b>' + esc(g.label) + ' 추천</b></span>' +
         (g.long ? '<span class="ac-badge long">✂️ 긴 글 ' + r.length.toLocaleString() + '자 — 파트별 진행</span>' : '') +
       '</div>' +
-      '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>';
+      '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>' +
+      (dr ? '<div class="ac-design" data-design="' + esc(dr.design) + '" title="' + esc(dr.reason) + '">' +
+        '<span class="acd-line">🎨 추천 디자인: <b>' + esc(dr.circled + ' ' + dr.name) + '</b></span>' +
+        '<span class="acd-reason">' + esc(dr.reason) + '</span>' +
+        '<button type="button" class="acd-go" data-reco-open="2">2단계에서 보기 →</button>' +
+      '</div>' : '');
+  }
+
+  /* ---------- 입력 글 특징 → 8종 디자인 자동 추천 (순수 JS · ai_reco.js) ---------- */
+  function designRecoNow() {
+    if (!AI || typeof AI.recommendDesign !== 'function') return null;
+    return AI.recommendDesign(String(state.conceptText || ''), state.trapFindings);
+  }
+  function selectDesignReco(d) {
+    if (!isDesign(d)) return;
+    var changed = d !== state.design;
+    state.design = d; savePrefs();
+    if (!state.sample) resetFromDesign();
+    renderStep2();
+    toast(changed ? ('🎨 ' + NoteRender.DESIGN_NAMES[d] + ' 선택 — 5단계에서 이 구조로 노트를 써요') : ('🎨 ' + NoteRender.DESIGN_NAMES[d] + ' — 이미 선택된 디자인이에요'));
   }
 
   /* ---------- 사전 체크 · 긴 개념 분할 안내 (STEP 1) ---------- */
@@ -866,10 +887,35 @@
 
   /* ---------- STEP 2 ---------- */
   function renderStep2() {
+    var rec = designRecoNow();
     $$('#designGrid .design-card').forEach(function (c) {
       var on = c.dataset.design === state.design;
+      var isReco = !!(rec && c.dataset.design === rec.design);
       c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on));
+      c.classList.toggle('reco', isReco);
+      var badge = c.querySelector('.dr-badge');
+      if (badge) badge.hidden = !isReco;
     });
+    renderDesignReco(rec);
+  }
+  function renderDesignReco(rec) {
+    var el = $('#designReco'); if (!el) return;
+    if (!rec) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.dataset.reco = rec.design;
+    var picked = state.design === rec.design;
+    el.innerHTML =
+      '<div class="dr-main">' +
+        '<div class="dr-head"><span class="dr-kicker">🎨 이 개념에 어울리는 디자인 추천</span>' +
+          (picked ? '<span class="dr-picked">✓ 지금 선택된 디자인</span>' : '') + '</div>' +
+        '<div class="dr-pick"><span class="dr-pick-txt"><span class="dr-num">' + esc(rec.circled) + '</span> <strong class="dr-name">' + esc(rec.name) + '</strong></span>' +
+          (rec.second ? '<span class="dr-sec">2위 ' + esc(rec.second.circled + ' ' + rec.second.name) + '</span>' : '') + '</div>' +
+        '<p class="dr-reason">' + esc(rec.reason) + '</p>' +
+      '</div>' +
+      '<div class="dr-actions">' +
+        '<button type="button" class="btn primary small dr-select" data-dr-select="' + esc(rec.design) + '">✓ 이 디자인 선택</button>' +
+        '<button type="button" class="btn soft small dr-zoom" data-dr-zoom="' + esc(rec.design) + '">🔍 크게 보기</button>' +
+      '</div>';
   }
   function renderThumbs() {
     $$('.thumb-inner').forEach(function (el) {
@@ -2314,6 +2360,15 @@
         state.trapFindings.forEach(function (f) { state.trapPick[f.key] = on; });
         renderTrapAndLong(); return;
       }
+      var rgBtn = e.target.closest('[data-reco-open]');
+      if (rgBtn) {
+        if (!state.conceptText.trim()) { toast('영어 개념을 먼저 입력해 주세요'); return; }
+        state.maxStep = Math.max(state.maxStep, 2); goStep(2); return;
+      }
+      var drBtn = e.target.closest('[data-dr-select]');
+      if (drBtn) { selectDesignReco(drBtn.dataset.drSelect); return; }
+      var dzBtn = e.target.closest('[data-dr-zoom]');
+      if (dzBtn) { openDesignPreview(dzBtn.dataset.drZoom); return; }
       var ppBtn = e.target.closest('[data-copy-part]');
       if (ppBtn) { state.copyPart = +ppBtn.dataset.copyPart || 1; state.confirmCopy = null; render(); return; }
       var coBtn = e.target.closest('[data-copy-open]');
@@ -2404,6 +2459,7 @@
       buildReview1Prompt: buildReview1Prompt, buildGeneratePrompt: buildGeneratePrompt, buildReview2Prompt: buildReview2Prompt, buildOneShotPrompt: buildOneShotPrompt,
       conceptSplit: conceptSplit, activeCopyPart: activeCopyPart, trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
       commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
+      designRecoNow: designRecoNow, renderDesignReco: renderDesignReco, selectDesignReco: selectDesignReco,
       recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
       showParseFailure: showParseFailure, aiTargetUrl_ai: function (k) { return AI ? AI.aiTargetUrl(k) : ''; },
       applyReview2Result: function (raw) { var n = normalizeReview2(raw); if (!n.ok) return n; commitReview2(n.value); render(); return { ok: true, patchStats: state.review2.patchStats }; },
