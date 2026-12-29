@@ -23,12 +23,19 @@
     });
   }
 
-  /* **노랑 형광펜** / !!빨강 주의!! / ++민트 정답++ */
+  /* **노랑 형광펜** / !!빨강 주의!! / ++민트 정답++ — 강조 안에 단일 기호가 있어도(++how important + 긴 주어 + is++) 끊기지 않게
+     쌍으로 감싼 부분만 처리. AI가 가끔 섞어 쓰는 마크다운 찌꺼기(==형광==, __굵게__, ~~취소~~, `코드`)도 정리. */
   function fmtText(s) {
     var t = escHtml(s);
-    t = t.replace(/\*\*([^*]+?)\*\*/g, '<mark class="hl">$1</mark>');
-    t = t.replace(/!!([^!]+?)!!/g, '<mark class="hl hl-warn">$1</mark>');
-    t = t.replace(/\+\+([^+]+?)\+\+/g, '<mark class="hl hl-ok">$1</mark>');
+    /* HTML 태그를 넣기 전(평문)에 =·_ 쌍을 먼저 처리해야 class="…"의 '='와 섞이지 않는다 */
+    t = t.replace(/(^|[^\w])==([^\s=](?:[^=]*?[^\s=])?)==(?![\w])/g, '$1<mark class="hl">$2</mark>');
+    t = t.replace(/(^|[^\w])__([^\s_](?:[^_]*?[^\s_])?)__(?![\w])/g, '$1<strong>$2</strong>');
+    t = t.replace(/\*\*((?:[^*]|\*(?!\*))+?)\*\*/g, '<mark class="hl">$1</mark>');
+    t = t.replace(/!!((?:[^!]|!(?!!))+?)!!/g, '<mark class="hl hl-warn">$1</mark>');
+    t = t.replace(/\+\+((?:[^+]|\+(?!\+))+?)\+\+/g, '<mark class="hl hl-ok">$1</mark>');
+    t = t.replace(/~~((?:[^~]|~(?!~))+?)~~/g, '<s class="hl-del">$1</s>');
+    t = t.replace(/`([^`\n]+)`/g, '<code class="hl-code">$1</code>');
+    t = t.replace(/([^\s.]) +\.(?!\s*\.)(?=\s|$|<)/g, '$1.');
     t = t.replace(/\r?\n/g, '<br>');
     return t;
   }
@@ -432,6 +439,8 @@
     ".sheet mark.hl{background:var(--hl);border-radius:3px;padding:0 3px;color:inherit;-webkit-box-decoration-break:clone;box-decoration-break:clone}",
     ".sheet mark.hl-warn{background:var(--hl-warn);color:#9c3245}",
     ".sheet mark.hl-ok{background:var(--hl-ok);color:#176142}",
+    ".sheet s.hl-del{text-decoration:line-through;text-decoration-thickness:1.4px}",
+    ".sheet code.hl-code{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,\"Courier New\",monospace;font-size:.9em;background:#eef2f8;border-radius:3px;padding:0 3px;color:#1f3a5f;white-space:pre-wrap;overflow-wrap:anywhere}",
     ".sheet .bdg{display:inline-block;font:700 9px \"Noto Sans KR\",sans-serif;color:#fff;background:#7c8ca3;border-radius:5px;padding:2px 7px;margin-left:6px;vertical-align:2px;letter-spacing:.3px;line-height:1.35;white-space:nowrap}",
     ".sheet .bdg[data-badge=\"수정\"]{background:#d0697d}.sheet .bdg[data-badge=\"추가\"]{background:#3f9a6e}.sheet .bdg[data-badge=\"예외\"],.sheet .bdg[data-badge=\"함정\"]{background:#c8952f}",
     "/* cover */",
@@ -1614,8 +1623,9 @@
     ".design-cornell .cn-body .blk-foot{margin:0;font-size:9.8px;line-height:24px;color:#586a84;font-weight:500}",
     ".design-cornell .cn-body .tbl-wrap{border:none;border-radius:0;overflow:visible}",
     ".design-cornell .cn-body .ntbl{width:100%;border-collapse:collapse}",
-    ".design-cornell .cn-body .ntbl th{background:transparent;color:#2f4a72;font:800 9px \"Noto Sans KR\",sans-serif;padding:0 6px;height:24px;line-height:24px;text-align:center;border:none;box-shadow:inset 0 -1.5px 0 #92a9c7}",
-    ".design-cornell .cn-body .ntbl td{padding:0 6px;height:24px;line-height:24px;text-align:center;font-size:10px;border:none;box-shadow:inset 0 1px 0 #cfdcee;background:transparent;color:#24324a}",
+    ".design-cornell .cn-body .ntbl th{background:transparent;color:#2f4a72;font:800 9px \"Noto Sans KR\",sans-serif;padding:0 4px;height:24px;line-height:24px;text-align:center;border:none;box-shadow:inset 0 -1.5px 0 #92a9c7;text-wrap:balance}",
+    ".design-cornell .cn-body .ntbl td{padding:0 4px;height:24px;line-height:24px;text-align:center;font-size:10px;border:none;box-shadow:inset 0 1px 0 #cfdcee;background:transparent;color:#24324a;text-wrap:balance}",
+    ".design-cornell .cn-body .ntbl td:first-child,.design-cornell .cn-body .ntbl th:first-child{white-space:nowrap}",
     ".design-cornell .cn-body .ntbl td.td-c0{font-weight:800}",
     ".design-cornell .cn-body .flow-row{display:flex;align-items:center;justify-content:flex-start;gap:0;flex-wrap:wrap;margin:0}",
     ".design-cornell .cn-body .flow-pill{padding:0 4px;border:none;background:transparent;font-size:10.6px;font-weight:700;line-height:24px;color:#1f3f72}",
@@ -1644,6 +1654,7 @@
     ".design-cornell .cn-body .tb-cond::after{content:\" · \";color:#8a99ad}",
     ".design-cornell .cn-body .tb-res{display:inline;font-size:9.8px;font-weight:800;color:#24324a}",
     ".design-cornell .cn-body .tb-ex{display:inline;font:600 8.4px/24px \"Noto Sans KR\",sans-serif;color:#2f5d9e;margin:0}",
+    ".design-cornell .cn-body .tb-ex::before{content:\" · \";color:#8a99ad;font-weight:700}",
     ".design-cornell .cn-body .tb-res::after{content:\" \";white-space:pre}",
     ".design-cornell .cn-body .check-box{border:none;border-top:1px dashed #b9cbe4;border-bottom:1px dashed #b9cbe4;border-radius:0;background:transparent;padding:0;margin:0}",
     ".design-cornell .cn-body .check-label{font:800 8.6px \"Noto Sans KR\",sans-serif;color:#2f5d9e;letter-spacing:.4px;margin:0;line-height:24px}",
