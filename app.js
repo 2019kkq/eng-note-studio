@@ -32,7 +32,10 @@
     review1: null, decisions: {}, note: null, review2: null,
     loading: null, apiError: null, copyTab: 'one', zoom: 'fit',
     confirmCopy: null, inspectOpen: {}, promptOpen: {},
-    library: [], currentId: null, autoPlaying: false
+    library: [], currentId: null, autoPlaying: false,
+    trapFindings: [], trapPick: {}, trapOpen: true,
+    progress: null, longState: null, copyPart: 1, copyPartNotes: {}, copyR1Parts: {},
+    review2Undo: null
   };
 
   /* ============================================================
@@ -58,6 +61,7 @@
     var ok = lsSet(LS_LIB, JSON.stringify(state.library));
     if (!ok) toast('보관함 저장 공간이 부족해요 — 오래된 노트를 지우고 다시 시도해 주세요');
     updateLibCount();
+    return ok;
   }
   function updateLibCount() { $('#libCount').textContent = String(state.library.length); }
 
@@ -174,19 +178,73 @@
 
   function unitLabel() { return state.unit.trim() || '단원 미지정'; }
 
-  function buildReview1Prompt() {
+  /* ---------- 긴 개념 자동 분할 · 0원 사전 체크 도우미 ---------- */
+  function conceptSplit() {
+    var t = String(state.conceptText || '');
+    if (state._splitCache && state._splitCache.text === t) return state._splitCache.res;
+    var res = (window.NoteOps && NoteOps.splitConcept)
+      ? NoteOps.splitConcept(t)
+      : { split: false, count: t.trim() ? 1 : 0, length: t.length, threshold: 2500, parts: t.trim() ? [{ index: 1, text: t.trim(), length: t.trim().length, head: '' }] : [] };
+    state._splitCache = { text: t, res: res };
+    return res;
+  }
+  function conceptPart(partNo) {
+    var sp = conceptSplit();
+    if (!sp.split) return null;
+    return sp.parts[Math.max(0, Math.min(sp.parts.length - 1, (partNo || 1) - 1))];
+  }
+  function activeCopyPart() {
+    var sp = conceptSplit();
+    if (!sp.split) return null;
+    return conceptPart(state.copyPart || 1);
+  }
+  function boundConcept(text, limit) {
+    var t = String(text == null ? '' : text).replace(/\r/g, '');
+    if (t.length <= limit) return t;
+    return t.slice(0, limit) + '\n[…원문이 길어 여기서 ' + (t.length - limit).toLocaleString() + '자가 잘렸어요. 파트별로 나눠 진행하세요.]';
+  }
+  function trapPicked() {
+    return state.trapFindings.filter(function (f) { return state.trapPick[f.key] !== false; });
+  }
+  function trapHintsAll() {
+    return trapPicked().map(function (f) { return f.promptLine || (f.title + ' — "' + f.match + '"'); }).slice(0, 10);
+  }
+  function trapHintsFor(text) {
+    var src = String(text == null ? '' : text).toLowerCase();
+    if (!src) return trapHintsAll();
+    return trapPicked().filter(function (f) {
+      var probe = String(f.match || '').toLowerCase().slice(0, 24);
+      return probe && src.indexOf(probe) >= 0;
+    }).map(function (f) { return f.promptLine || (f.title + ' — "' + f.match + '"'); }).slice(0, 10);
+  }
+  function trapHintLines(hints) {
+    if (!hints || !hints.length) return [];
+    return [
+      '',
+      '[0원 사전 체크 참고 포인트 — 규칙 기반 의심 목록(오탐 가능). 원문에서 실제로 맞는지 확인하고 틀린 것만 issues에 넣어라]',
+      hints.map(function (h, i) { return (i + 1) + '. ' + h; }).join('\n')
+    ];
+  }
+
+  function buildReview1Prompt(partText) {
+    var isPart = partText != null;
+    var concept = isPart ? partText : (state.conceptText || '');
+    var hints = isPart ? trapHintsFor(partText) : trapHintsAll();
+    var sp = conceptSplit();
     return [
       '[역할] 너는 고등학교 내신 영어 어법·문법을 꼼꼼하게 검수하는 전문 교사다.',
       '',
       '[검사할 개념]',
       '- 단원: ' + unitLabel(),
       '- 학년 수준: ' + state.grade + ' (' + gradeSpec(state.grade) + ')',
+      isPart ? '- 이번 파트: 파트 ' + (state.copyPart || 1) + '/' + sp.count + ' — 전체 원문 중 이 파트만 검토하라(다른 파트는 따로 검토한 뒤 합친다).' : '',
       state.photos.length ? '- 사진 ' + state.photos.length + '장이 함께 첨부되어 있다(교과서·필기 사진). 사진 속 개념과 아래 원문을 함께 검토하라.' : '',
       '',
       '[개념 원문]',
       '<<<원문',
-      (state.conceptText || '').slice(0, 18000),
+      boundConcept(concept, 18000),
       '원문끝>>>',
+      trapHintLines(hints).join('\n'),
       '',
       '[할 일 — 1차 개념 검토]',
       '원문에서 ① 사실과 다른 오류 ② 모호하거나 잘못된 표기 ③ 빠진 예외·조건 ④ 오탈자·어색한 설명을 찾아라.',
@@ -213,8 +271,11 @@
     return { accepted: accepted, ignored: ignored };
   }
 
-  function buildGeneratePrompt() {
+  function buildGeneratePrompt(partText) {
     var d = decisionPayload();
+    var isPart = partText != null;
+    var concept = isPart ? partText : (state.conceptText || '');
+    var sp = conceptSplit();
     var accLines = d.accepted.length ? d.accepted.map(function (a, i) {
       return (i + 1) + '. [' + (SEV[a.severity] || a.severity) + '] ' + a.title + ' → 고친 표현: ' + (a.corrected || a.suggestion || '');
     }).join('\n') : '없음';
@@ -229,11 +290,12 @@
       '- 학년 수준: ' + state.grade + ' (' + gradeSpec(state.grade) + ')',
       '- 선택한 디자인: ' + NoteRender.DESIGN_NAMES[state.design],
       '- 디자인 지시: ' + designSpec(state.design),
+      isPart ? '- 이번 파트: 파트 ' + (state.copyPart || 1) + '/' + sp.count + ' — 전체 원문 중 이 파트 내용만 빠짐없이 노트로 만들어라(다른 파트는 따로 만든 뒤 나중에 하나로 합친다).' : '',
       '',
       '[확정된 개념 — 1차 검토 결과 반영]',
       '(1) 개념 원문:',
       '<<<원문',
-      (state.conceptText || '').slice(0, 18000),
+      boundConcept(concept, 18000),
       '원문끝>>>',
       '(2) 사용자가 반영하기로 한 수정 — 반드시 노트에 반영할 것:',
       accLines,
@@ -241,7 +303,7 @@
       ignLines,
       '',
       '[할 일 — 노트 작성]',
-      '확정된 개념으로 NoteDoc JSON을 만들어라.',
+      (isPart ? '이 파트의 확정된 개념만으로 NoteDoc JSON을 만들어라.' : '확정된 개념으로 NoteDoc JSON을 만들어라.'),
       '- sections는 단원(Part)별로 2~6개, accent는 sky/mint/rose/lavender/amber를 골고루.',
       '- 개념을 빠짐없이 담고, 각 섹션마다 check(스스로 확인 문답)를 1개 이상 넣어라.',
       '- corrections에는 반영한 핵심 수정 3~6개를 { label, sub }로 요약.',
@@ -258,6 +320,9 @@
   }
 
   function buildReview2Prompt() {
+    var rawConcept = String(state.conceptText || '').replace(/\r/g, '');
+    var concept = boundConcept(rawConcept, 12000);
+    var conceptCut = rawConcept.length > 12000;
     return [
       '[역할] 너는 완성된 학습 노트를 최종 검수하는 교정 교사다.',
       '',
@@ -267,23 +332,36 @@
       JSON.stringify(state.note),
       'NOTE_JSON끝>>>',
       '',
-      '[할 일 — 2차 전체 검토]',
-      '노트 전체를 다시 읽고 5개 영역을 검사하라.',
-      '1. 누락 항목 — 원문 개념 중 노트에 빠진 것',
+      '[개념 원문' + (conceptCut ? ' — 길어서 앞부분만 첨부' : '') + ']',
+      '<<<원문',
+      (concept.trim() || '(원문 없음 — NOTE_JSON만으로 검사)'),
+      '원문끝>>>',
+      conceptCut ? '- ※ 원문이 길어 일부만 첨부했다. 누락(missingFromConcept) 검사는 위에 보인 원문 범위 안에서만 판단하라.' : '',
+      '',
+      '[할 일 — 2차 전체 검토 (패치 전용 · 전체 노트 재출력 금지)]',
+      '※ 가장 중요: 노트 JSON 전체를 다시 출력하지 마라. 응답에는 아래 “검토 + 최소 패치 JSON”만 담고, "note" 필드는 절대 넣지 마라.',
+      '노트 전체와 원문을 비교하며 5개 영역을 검사하라.',
+      '1. 누락 항목 — 원문 개념 중 노트에 빠진 것(있으면 missingFromConcept에 적어라)',
       '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
       '3. 예외 누락 — 빠진 예외·조건',
       '4. 학년 수준 적합성 — ' + state.grade + ' 기준(' + gradeSpec(state.grade) + ')에 비해 너무 어렵거나 쉬운 설명',
       '5. 표기 오류 — 오탈자·문장부호·어색한 표현',
-      '- 간단한 표기·문장 문제는 네가 직접 고쳐 최종 note에 반영하고 autoFixes에 before → after와 이유를 적어라.',
-      '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 네가 고친 항목은 "fixed": true와 fixNote.',
-      '- 고친 내용이 없으면 note 필드는 생략해도 된다. 수정본을 낼 때는 원래 note 전체(모든 섹션·final)를 그대로 다시 출력하라.',
+      '- 간단한 표기·문장·용어 문제는 네가 직접 고치되, 노트를 다시 쓰지 말고 autoFixes 배열에 “최소 변경 패치”로만 적어라.',
+      '  · before: NOTE_JSON의 문자열 값 안에 지금 그대로 들어 있는 정확한 문장/구절(이스케이프 전 실제 텍스트). 짧고 고유하게(보통 4~40자). 말줄임(…, ...) 금지.',
+      '  · after: before 자리에 그대로 바꿔 넣을 고친 텍스트.',
+      '  · reason: 고친 이유 한 줄. where: 위치 설명(예: "Part 2 · formula 1-2"). section(선택): "PART 2" 또는 섹션 제목. path(선택): 예 "sections[1].blocks[0].formula".',
+      '  · 한 패치 = 한 구절만. 전체 노트·전체 섹션·전체 블록을 before/after에 넣지 마라. 최대 10개, 정말 필요한 것만.',
+      '  · 고칠 것이 없으면 autoFixes는 []로 둔다.',
+      '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 패치로 고친 항목은 "fixed": true와 fixNote.',
+      '- 고친 내용이 없어도 verdict·score·summary·checks·issues·missingFromConcept·autoFixes는 항상 모두 포함하라.',
+      '- verdict: 남은 큰 문제가 없으면 "pass", 있으면 "revise". score: 0~100.',
       '',
-      '[출력 JSON 스키마]',
+      '[출력 JSON 스키마 — 이 구조 하나만, note 필드 없음]',
       '{ "verdict": "pass 또는 revise", "score": 0~100, "summary": "총평 2문장",',
-      '  "checks": [ { "area": "누락 항목", "status": "ok|warn", "detail": "한 줄 설명" }, ... 5개 영역 모두 ],',
+      '  "checks": [ { "area": "누락 항목|앞뒤 용어 일관성|예외 누락|학년 수준 적합성|표기 오류", "status": "ok|warn", "detail": "한 줄 설명" } ... 5개 영역 모두 ],',
       '  "issues": [ { "id": "r2-1", "severity": "error|caution|suggestion", "title": "...", "detail": "...", "fixed": true, "fixNote": "고친 내용" } ],',
-      '  "autoFixes": [ { "where": "어느 위치", "before": "고치기 전", "after": "고친 후", "reason": "이유" } ],',
-      '  "note": { ...수정된 NoteDoc 전체(수정 없으면 생략)... } }',
+      '  "autoFixes": [ { "where": "어느 위치", "section": "PART 2 (선택)", "path": "sections[1].blocks[0].formula (선택)", "before": "고치기 전 정확한 구절", "after": "고친 구절", "reason": "이유" } ],',
+      '  "missingFromConcept": [ "원문에 있지만 노트에서 못 찾은 개념 (없으면 []) ] }',
       '',
       COMMON_RULES
     ].filter(function (l) { return l !== ''; }).join('\n');
@@ -302,7 +380,7 @@
       '',
       '[개념 원문]',
       '<<<원문',
-      (state.conceptText || '').slice(0, 18000),
+      boundConcept(state.conceptText || '', 18000),
       '원문끝>>>',
       '',
       '[순서]',
@@ -495,7 +573,7 @@
   function normalizeReview2(obj) {
     var o = unwrap(obj, ['review2']);
     if (!o || typeof o !== 'object' || Array.isArray(o)) return { ok: false, error: '2차 검토 결과가 JSON 객체가 아니에요.' };
-    if (!o.checks && !o.verdict && !o.summary && !o.autoFixes && !o.issues) return { ok: false, error: '"verdict"·"checks" 같은 검토 항목이 없어요. 2차 검토 JSON 스키마를 확인해 주세요.' };
+    if (!o.checks && !o.verdict && !o.summary && !o.autoFixes && !o.patches && !o.issues && !o.missingFromConcept) return { ok: false, error: '"verdict"·"checks" 같은 검토 항목이 없어요. 2차 검토 JSON 스키마를 확인해 주세요.' };
     var checksIn = Array.isArray(o.checks) ? o.checks.filter(function (c) { return c && typeof c === 'object'; }) : [];
     var norm = function (key) { return String(key || '').replace(/\s/g, ''); };
     var checks = CHECK_AREAS.map(function (area) {
@@ -520,13 +598,21 @@
     });
     var open = issues.filter(function (it) { return it.fixed !== true; }).length;
     var verdict = open > 0 ? 'revise' : 'pass';
-    var autoFixes = (Array.isArray(o.autoFixes) ? o.autoFixes : []).filter(function (a) { return a && typeof a === 'object'; }).map(function (a) {
-      return { where: str(a.where || a.location || '', '노트'), before: str(a.before || '', ''), after: str(a.after || '', ''), reason: str(a.reason || '', '') };
-    });
+    /* 패치 전용 스키마: autoFixes(별칭 patches) — before/after/reason + 선택 section/path */
+    var rawFixes = Array.isArray(o.autoFixes) ? o.autoFixes : (Array.isArray(o.patches) ? o.patches : []);
+    var autoFixes = rawFixes.filter(function (a) { return a && typeof a === 'object'; }).slice(0, 20).map(function (a) {
+      return {
+        where: str(a.where || a.location || '', '노트'), section: str(a.section || '', ''), path: str(a.path || '', ''),
+        before: str(a.before || a.find || '') , after: str(a.after || a.replace || ''), reason: str(a.reason || '')
+      };
+    }).filter(function (a) { return a.before.trim() && a.after !== a.before; });
+    var missing = (Array.isArray(o.missingFromConcept) ? o.missingFromConcept : []).map(function (m) {
+      return typeof m === 'string' ? m : str(m && (m.item || m.text || m.title || m.concept), '');
+    }).map(function (s) { return s.trim(); }).filter(Boolean).slice(0, 12);
     var score = (typeof o.score === 'number') ? Math.round(o.score) : (parseInt(o.score, 10) || null);
     var note = null;
     if (o.note && typeof o.note === 'object' && Array.isArray(o.note.sections)) { var nn = normalizeNote(o.note); if (nn.ok) note = nn.value; }
-    return { ok: true, value: { verdict: verdict, score: score, summary: str(o.summary || '', ''), checks: checks, issues: issues, autoFixes: autoFixes, note: note } };
+    return { ok: true, value: { verdict: verdict, score: score, summary: str(o.summary || '', ''), checks: checks, issues: issues, autoFixes: autoFixes, missingFromConcept: missing, note: note, patchStats: null } };
   }
 
   function showJsonError(el, info) {
@@ -549,12 +635,14 @@
   function resetFromConcept() {
     state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null; state.inspectOpen = {};
+    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.maxStep = Math.min(state.maxStep, 1);
     renderStepper();
   }
   function resetFromDesign() {
     state.note = null; state.review2 = null; state.apiError = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null;
+    state.longState = null; state.progress = null; state.copyPartNotes = {}; state.review2Undo = null;
     state.maxStep = Math.min(state.maxStep, state.review1 ? 4 : 2);
     renderStepper();
   }
@@ -627,9 +715,69 @@
     var isAuto = state.mode === 'auto';
     $('#photoZone').hidden = !isAuto;
     $('#photoNoteCopy').hidden = isAuto;
-    syncGrade(); updateCount(); renderPhotos();
+    syncGrade(); updateCount(); renderPhotos(); renderTrapAndLong();
     if ($('#unitInput').value !== state.unit) $('#unitInput').value = state.unit;
     if ($('#conceptInput').value !== state.conceptText) $('#conceptInput').value = state.conceptText;
+  }
+
+  /* ---------- 0원 사전 체크 · 긴 개념 분할 안내 (STEP 1) ---------- */
+  function renderTrapAndLong() {
+    var raw = String(state.conceptText || '');
+    var tc = (window.TrapCheck && TrapCheck.checkConcept) ? TrapCheck.checkConcept(raw) : { findings: [], count: 0 };
+    state.trapFindings = tc.findings || [];
+    state.trapFindings.forEach(function (f) { if (state.trapPick[f.key] === undefined) state.trapPick[f.key] = true; });
+    var card = $('#trapCard'), list = $('#trapList'), badge = $('#trapBadge'), foot = $('#trapFoot'), body = $('#trapBody'), tog = $('#trapToggle');
+    if (card) {
+      if (raw.trim().length < 15) { card.hidden = true; }
+      else {
+        card.hidden = false;
+        var picked = trapPicked().length;
+        badge.textContent = state.trapFindings.length ? ('의심 ' + state.trapFindings.length + '곳 · AI 0원') : '의심 0곳 · AI 0원';
+        badge.className = 'trap-badge ' + (state.trapFindings.length ? 'warn' : 'ok');
+        body.hidden = !state.trapOpen;
+        tog.textContent = state.trapOpen ? '접기 ▴' : '펼치기 ▾';
+        tog.setAttribute('aria-expanded', String(!!state.trapOpen));
+        if (!state.trapFindings.length) {
+          list.innerHTML = '<li class="trap-empty">단골 어법 함정 패턴이 발견되지 않았어요. (정상 문장일 수 있어요)</li>';
+        } else {
+          list.innerHTML = state.trapFindings.map(function (f) {
+            var on = state.trapPick[f.key] !== false;
+            return '<li class="trap-item' + (on ? ' on' : '') + '">' +
+              '<label class="trap-check"><input type="checkbox" data-trap-pick="' + esc(f.key) + '"' + (on ? ' checked' : '') + '><span class="trap-cat">' + esc(f.category) + '</span></label>' +
+              '<div class="trap-main"><div class="trap-item-title">' + esc(f.title) + '</div>' +
+              '<div class="trap-match">“' + esc(f.match) + '”</div>' +
+              '<div class="trap-advice">' + esc(f.advice) + '</div></div></li>';
+          }).join('');
+        }
+        foot.innerHTML = state.trapFindings.length
+          ? '<span class="trap-foot-txt">✓ <b>' + picked + '</b>/' + state.trapFindings.length + '개를 1차 검토 참고 포인트로 넘겨요.</span>' +
+            '<span class="trap-foot-btns"><button type="button" class="btn ghost small" data-trap-all="on">모두 체크</button><button type="button" class="btn ghost small" data-trap-all="off">모두 해제</button></span>'
+          : '<span class="trap-foot-txt">규칙 기반이라 빠진 함정이 있을 수 있어요 — AI 1차 검토가 이어서 꼼꼼히 봐요.</span>';
+      }
+    }
+    var ln = $('#longNote');
+    if (ln) {
+      var sp = conceptSplit();
+      if (raw.trim().length < 50) { ln.hidden = true; }
+      else {
+        ln.hidden = false;
+        if (sp.split) {
+          ln.className = 'long-note split';
+          ln.innerHTML = '<div class="ln-head"><span class="ln-tag">✂️ 긴 개념 자동 분할</span><b>' + raw.trim().length.toLocaleString() + '자 → ' + sp.count + '파트</b>' +
+            '<span class="ln-sub">기준 ' + sp.threshold.toLocaleString() + '자 초과 · 문단·소제목·문장 경계로 자동 분할</span></div>' +
+            '<div class="ln-parts">' + sp.parts.map(function (p) { return '<span class="ln-part" title="' + esc(p.head) + '"><b>파트 ' + p.index + '</b> ' + p.length.toLocaleString() + '자</span>'; }).join('') + '</div>' +
+            '<p class="ln-hint">⚡ 자동 AI는 파트별로 순서대로 만들며 하나로 합쳐요(실패한 파트만 다시 시도 가능). 📋 복붙 AI는 파트를 골라 진행해요.</p>';
+        } else {
+          ln.className = 'long-note single';
+          ln.innerHTML = '<span class="ln-tag soft">✂️ 분할 기준 ' + sp.threshold.toLocaleString() + '자</span> 현재 <b>' + raw.trim().length.toLocaleString() + '자</b> — 한 번에(단일 흐름) 처리해요.';
+        }
+      }
+    }
+  }
+  var trapTimer = null;
+  function scheduleTrapCheck() {
+    clearTimeout(trapTimer);
+    trapTimer = setTimeout(function () { renderTrapAndLong(); }, 160);
   }
 
   function renderPhotos() {
@@ -762,16 +910,26 @@
     if (kind === 'review2') {
       var nj = state.note ? JSON.stringify(state.note) : '';
       var njProbe = nj.slice(0, 60);
-      if (nj && njProbe && text.indexOf(njProbe) >= 0) push('개념 원문 포함', 'pass', '노트 JSON 포함 (' + ((state.note.sections || []).length) + '파트)');
+      var hasNote = !!(nj && njProbe && text.indexOf(njProbe) >= 0);
+      var r2Concept = boundConcept(state.conceptText || '', 12000).trim();
+      var r2Probe = r2Concept.slice(0, 40);
+      var hasConcept = !!(r2Probe && text.indexOf(r2Probe) >= 0);
+      if (hasNote && hasConcept) push('개념 원문 포함', 'pass', '노트 JSON(' + ((state.note.sections || []).length) + '파트) + 원문 ' + raw.length.toLocaleString() + '자 포함');
+      else if (hasNote && !hasConcept) push('개념 원문 포함', 'fail', '원문 개념(conceptText)이 2차 검토 프롬프트에 없어요');
       else push('개념 원문 포함', 'fail', '노트 JSON이 프롬프트에 없어요 — 5단계에서 노트를 먼저 만들어 주세요');
-    } else if (!raw) {
-      push('개념 원문 포함', 'fail', '개념 원문이 비어 있어요 — 1단계에서 개념을 붙여넣어 주세요');
-    } else if (raw.length < 30) {
-      push('개념 원문 포함', 'warn', '개념이 너무 짧아요 (' + raw.length + '자) — 30자 이상 권장');
     } else {
-      var probe = String(state.conceptText || '').slice(0, 18000).trim().slice(0, 40);
-      if (probe && text.indexOf(probe) >= 0) push('개념 원문 포함', 'pass', raw.length.toLocaleString() + '자 원문 포함');
-      else push('개념 원문 포함', 'fail', '프롬프트에 개념 원문이 들어 있지 않아요');
+      var spI = conceptSplit();
+      var usingPart = state.mode === 'copy' && spI.split && activeCopyPart();
+      var inspRaw = String(usingPart ? activeCopyPart().text : (state.conceptText || '')).replace(/\r/g, '').trim();
+      if (!inspRaw) {
+        push('개념 원문 포함', 'fail', '개념 원문이 비어 있어요 — 1단계에서 개념을 붙여넣어 주세요');
+      } else if (inspRaw.length < 30) {
+        push('개념 원문 포함', 'warn', '개념이 너무 짧아요 (' + inspRaw.length + '자) — 30자 이상 권장');
+      } else {
+        var probe = inspRaw.slice(0, 18000).trim().slice(0, 40);
+        if (probe && text.indexOf(probe) >= 0) push('개념 원문 포함', 'pass', (usingPart ? ('파트 ' + (state.copyPart || 1) + '/' + spI.count + ' · ') : '') + inspRaw.length.toLocaleString() + '자 원문 포함');
+        else push('개념 원문 포함', 'fail', '프롬프트에 개념 원문이 들어 있지 않아요');
+      }
     }
 
     /* 5. JSON 출력 형식 규칙 */
@@ -779,14 +937,16 @@
       oneshot: ['"review1"', '"note"', '"review2"', '"sections"', '"issues"', '"meta"'],
       review1: ['"summary"', '"issues"', '"severity"', '"corrected"', '"evidence"'],
       generate: ['"sections"', '"meta"', '"final"', '"corrections"', '"cheatRows"', '"ox"', '"checklist"'],
-      review2: ['"verdict"', '"score"', '"checks"', '"issues"', '"autoFixes"', '"note"']
+      review2: ['"verdict"', '"score"', '"checks"', '"issues"', '"autoFixes"', '"before"', '"after"', '"missingFromConcept"']
     };
     var req = reqMap[kind] || reqMap.oneshot;
     var missing = req.filter(function (k) { return text.indexOf(k) < 0; });
     var hasRule = text.indexOf('[필수 규칙]') >= 0 && text.indexOf('JSON 객체 하나만') >= 0;
+    var patchRuleOk = kind !== 'review2' || (text.indexOf('note 필드 없음') >= 0 && text.indexOf('전체 노트 재출력 금지') >= 0);
     if (missing.length) push('JSON 출력 형식 규칙', 'fail', '스키마 키 누락: ' + missing.join(', '));
     else if (!hasRule) push('JSON 출력 형식 규칙', 'warn', 'JSON 전용 출력 규칙([필수 규칙])이 빠져 있어요');
-    else push('JSON 출력 형식 규칙', 'pass', '스키마 키 ' + req.length + '개 · JSON 전용 규칙 확인');
+    else if (!patchRuleOk) push('JSON 출력 형식 규칙', 'warn', '2차 검토 패치 전용 지시 문구가 빠져 있어요');
+    else push('JSON 출력 형식 규칙', 'pass', '스키마 키 ' + req.length + '개 · JSON 전용 규칙 확인' + (kind === 'review2' ? ' · 패치 전용' : ''));
 
     /* 6. 결정 사항 반영 */
     if (kind === 'generate') {
@@ -804,7 +964,8 @@
 
     /* 7. 길이·절단 점검 */
     var L = text.length;
-    if (raw.length > 18000) push('길이·절단 점검', 'warn', '원문 ' + raw.length.toLocaleString() + '자가 18,000자에서 잘려 일부만 포함돼요 (프롬프트 ' + L.toLocaleString() + '자)');
+    var cutMark = text.indexOf('자가 잘렸어요') >= 0;
+    if (cutMark) push('길이·절단 점검', 'warn', '원문이 길어 일부만 포함돼요(잘린 부분은 프롬프트에 표시). 파트별로 나눠 진행하세요 (프롬프트 ' + L.toLocaleString() + '자)');
     else if (L > 25000) push('길이·절단 점검', 'warn', '프롬프트가 아주 길어요 (' + L.toLocaleString() + '자) — 무료 웹 채팅 입력 한도를 확인하세요');
     else if (L < 400) push('길이·절단 점검', 'warn', '프롬프트가 비정상적으로 짧아요 (' + L.toLocaleString() + '자)');
     else push('길이·절단 점검', 'pass', L.toLocaleString() + '자 — 길이 적정');
@@ -909,8 +1070,8 @@
 
   function promptForPanel(panel) {
     if (panel === 'one') return buildOneShotPrompt();
-    if (panel === 'r1') return buildReview1Prompt();
-    if (panel === 'gen') return buildGeneratePrompt();
+    if (panel === 'r1') { var p1 = activeCopyPart(); return buildReview1Prompt(p1 ? p1.text : null); }
+    if (panel === 'gen') { var pg = activeCopyPart(); return buildGeneratePrompt(pg ? pg.text : null); }
     if (panel === 'r2') return state.note ? buildReview2Prompt() : REVIEW2_NO_NOTE;
     return '';
   }
@@ -958,11 +1119,55 @@
     if (state.promptOpen[panel]) scrollToSelector('#' + p.preId);
   }
 
+  /* ---------- 긴 개념: 복붙 AI 파트 선택 바 · 자동 AI 진행 표 ---------- */
+  function renderPartBar(kind) {
+    var el = $('#' + (kind === 'review1' ? 's3PartBar' : 's5PartBar'));
+    if (!el) return;
+    var sp = conceptSplit();
+    if (!sp.split || state.sample || state.mode !== 'copy') { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    var cur = Math.max(1, Math.min(sp.count, state.copyPart || 1));
+    var isR1 = kind === 'review1';
+    var store = (isR1 ? state.copyR1Parts : state.copyPartNotes) || {};
+    var doneN = sp.parts.filter(function (p) { return !!store[p.index]; }).length;
+    var allDone = doneN === sp.count;
+    var btns = sp.parts.map(function (p) {
+      var ok = !!store[p.index];
+      return '<button type="button" class="pb-btn' + (p.index === cur ? ' on' : '') + (ok ? ' ok' : '') + '" data-copy-part="' + p.index + '">파트 ' + p.index + (ok ? ' ✓' : '') + ' <small>' + p.length.toLocaleString() + '자</small></button>';
+    }).join('');
+    el.innerHTML = '<div class="pb-head"><span class="pb-title">✂️ 긴 개념 자동 분할 — <b>' + sp.count + '파트</b> 중 이번 프롬프트</span><span class="pb-count">' + doneN + '/' + sp.count + ' 적용됨</span></div>' +
+      '<div class="pb-btns">' + btns + '</div>' +
+      '<p class="pb-hint">' + (allDone ? '✅ 모든 파트가 적용됐어요.' : ((isR1 ? '파트별 1차 검토 JSON을 모두 붙여넣으면 하나로 합쳐져요.' : '파트별 노트 JSON을 모두 붙여넣으면 PART 번호를 다시 매겨 하나의 노트로 자동 병합해요.') + ' 현재 파트 ' + cur + ' · ' + sp.parts[cur - 1].length.toLocaleString() + '자 · ' + esc(sp.parts[cur - 1].head))) + '</p>';
+  }
+
+  function longProgressHtml(phase) {
+    var sp = conceptSplit();
+    if (!sp.split || state.sample || !state.longState) return '';
+    var box = state.longState[phase]; if (!box) return '';
+    var isR1 = phase === 'review1';
+    var doneN = 0, failN = 0;
+    var rows = sp.parts.map(function (p) {
+      var i = p.index, done = !!box.done[i], failed = box.failed && box.failed[i];
+      var cur = !!(state.progress && state.progress.phase === phase && state.progress.part === i && state.loading === phase);
+      if (done) doneN++;
+      if (failed && !done) failN++;
+      var stTxt = done ? '✓ 완료' : (failed && !done ? '✕ 실패' : (cur ? '⏳ 진행 중' : '· 대기'));
+      var cls = done ? 'done' : (failed && !done ? 'fail' : (cur ? 'run' : 'wait'));
+      var detail = done
+        ? (isR1 ? ((box.results[i] && box.results[i].issues) ? box.results[i].issues.length + '건 지적' : '검토 완료') : ((box.notes[i] && box.notes[i].sections) ? box.notes[i].sections.length + '파트 노트' : '작성 완료'))
+        : (failed && !done ? String(failed.message || failed.code || '').slice(0, 70) : (p.length.toLocaleString() + '자 · ' + p.head));
+      return '<li class="lp-row ' + cls + '"><span class="lp-badge">파트 ' + i + '</span><span class="lp-state">' + stTxt + '</span><span class="lp-detail">' + esc(detail) + '</span></li>';
+    }).join('');
+    var tail = (failN && !state.loading) ? '<div class="lp-retry"><button type="button" class="btn soft small" data-action="retry" data-step="' + phase + '">↻ 실패한 파트 ' + failN + '개만 다시 시도</button></div>' : '';
+    return '<div class="long-progress" data-phase="' + phase + '"><div class="lp-head"><b>✂️ ' + (isR1 ? '1차 검토' : '노트 작성') + ' 파트별 진행</b><span>' + doneN + '/' + sp.count + ' 파트 완료' + (failN ? ' · 실패 ' + failN : '') + '</span></div><ul class="lp-list">' + rows + '</ul>' + tail + '</div>';
+  }
+
   /* ---------- STEP 3 ---------- */
   function review1ResultHtml(r) {
     var issues = r.issues || []; var c = sevCounts(issues);
     return '<div class="result-box">' +
       '<div class="result-head"><strong>1차 개념 검토 결과 · 지적 ' + issues.length + '건</strong>' +
+      (r.parts ? '<span class="badge-soft ok">✂️ ' + r.parts + '파트 병합 검토</span>' : '') +
       '<span class="sev-chip error">오류 ' + c.error + '</span><span class="sev-chip caution">주의 ' + c.caution + '</span><span class="sev-chip suggestion">보완 제안 ' + c.suggestion + '</span>' +
       (state.sample ? '<span class="badge-soft sample">✨ 샘플 결과</span>' : '') +
       '</div>' +
@@ -978,17 +1183,34 @@
     $('#s3Copy').hidden = !(!state.sample && state.mode === 'copy');
     $('#s3Summary').innerHTML = summaryChips();
 
-    var pOne = buildOneShotPrompt(), pR1 = buildReview1Prompt();
+    var sp3 = conceptSplit();
+    if (sp3.split && state.mode === 'copy' && !state.sample) {
+      var rStore = state.copyR1Parts || {};
+      if (rStore[state.copyPart || 1]) {
+        var rem = sp3.parts.filter(function (p) { return !rStore[p.index]; });
+        if (rem.length) state.copyPart = rem[0].index;
+      }
+    }
+    var r1Part = activeCopyPart();
+    var pOne = buildOneShotPrompt(), pR1 = buildReview1Prompt(r1Part ? r1Part.text : null);
     renderPrecopy('one', 'oneshot', pOne);
     renderPrecopy('r1', 'review1', pR1);
+    if ($('#s3OneWarn')) $('#s3OneWarn').innerHTML = (sp3.split && state.mode === 'copy' && !state.sample)
+      ? '<div class="long-warn">⚠️ 긴 개념(' + sp3.length.toLocaleString() + '자)은 한 번에 생성하면 AI 답이 길어져 잘릴 수 있어요. <b>🪜 단계별로 하기</b>에서 파트별로 나눠 진행하는 걸 추천해요. (한 번에 생성은 원문 18,000자까지만 들어가고, 잘린 부분은 프롬프트에 표시돼요)</div>' : '';
+    renderPartBar('review1');
     $('#copyTabOne').classList.toggle('on', state.copyTab === 'one');
     $('#copyTabStep').classList.toggle('on', state.copyTab === 'step');
     $('#s3OnePanel').hidden = state.copyTab !== 'one';
     $('#s3StepPanel').hidden = state.copyTab !== 'step';
 
-    var st = '';
-    if (state.loading === 'review1') st = loadingHtml('1차 개념 검토 중…', '오류 · 모호한 표기 · 빠진 예외 · 오탈자를 꼼꼼히 찾고 있어요');
-    else if (state.apiError && state.apiError.step === 'review1') st = errorHtml(state.apiError, 'review1');
+    var st = longProgressHtml('review1');
+    if (state.loading === 'review1') {
+      var pr = state.progress && state.progress.phase === 'review1' ? state.progress : null;
+      if (pr) {
+        var pp = conceptPart(pr.part) || { length: 0 };
+        st += loadingHtml('1차 검토 ' + pr.part + '/' + pr.total + ' 파트 진행 중…', '파트 ' + pr.part + ' (' + pp.length.toLocaleString() + '자) — 오류·모호한 표기·빠진 예외를 찾고 있어요');
+      } else st += loadingHtml('1차 개념 검토 중…', '오류 · 모호한 표기 · 빠진 예외 · 오탈자를 꼼꼼히 찾고 있어요');
+    } else if (state.apiError && state.apiError.step === 'review1') st += errorHtml(state.apiError, 'review1');
     $('#s3Status').innerHTML = st;
 
     var res = '';
@@ -1000,6 +1222,9 @@
     if (state.sample && state.mode === 'copy') {
       var p = state.copyTab === 'one' ? pOne : pR1;
       extra += '<details class="prompt-details"><summary>이 단계에서 복붙 AI가 쓰는 프롬프트 보기 (' + (state.copyTab === 'one' ? '한 번에 생성' : '1차 검토') + ')</summary><pre class="prompt-pre">' + esc(p) + '</pre></details>';
+    } else if (!state.sample && state.mode === 'copy' && sp3.split && !state.review1) {
+      var rDone = sp3.parts.filter(function (p2) { return state.copyR1Parts && state.copyR1Parts[p2.index]; }).length;
+      if (rDone > 0) extra += '<div class="ok-banner">📋 파트별 1차 검토 ' + rDone + '/' + sp3.count + ' 적용됨 — <b>파트 ' + (state.copyPart || 1) + '</b> 프롬프트를 복사해 이어서 진행해 주세요.</div>';
     } else if (!state.sample && state.mode === 'copy' && state.review1 && state.note) {
       extra += '<div class="ok-banner">✅ 한 번에 생성 결과가 적용돼 <b>노트 작성(5단계)</b>' + (state.review2 ? '과 <b>2차 검토(6단계)</b>까지' : '까지') + ' 미리 채워졌어요. 4단계에서 반영/유지 결정만 확인하면 돼요.</div>';
     }
@@ -1057,12 +1282,15 @@
   /* ---------- STEP 5 ---------- */
   function noteResultHtml(note) {
     var c = NoteRender.countNote(note);
+    var sp = conceptSplit();
+    var isMerged = !!(sp.split && state.note === note && !state.sample);
     return '<div class="result-box">' +
-      '<div class="result-head"><strong>노트 JSON 완성!</strong><span class="badge-soft brand">🎨 ' + esc(NoteRender.DESIGN_NAMES[state.design]) + ' 구조</span>' + (state.sample ? '<span class="badge-soft sample">✨ 샘플 결과</span>' : '') + '</div>' +
+      '<div class="result-head"><strong>노트 JSON 완성!</strong><span class="badge-soft brand">🎨 ' + esc(NoteRender.DESIGN_NAMES[state.design]) + ' 구조</span>' + (isMerged ? '<span class="badge-soft ok">✂️ ' + sp.count + '파트 병합</span>' : '') + (state.sample ? '<span class="badge-soft sample">✨ 샘플 결과</span>' : '') + '</div>' +
       '<div class="stats"><div class="stat"><b>' + c.sections + '</b><span>파트</span></div><div class="stat"><b>' + c.blocks + '</b><span>개념 블록</span></div><div class="stat"><b>' + c.checks + '</b><span>스스로 확인</span></div><div class="stat"><b>' + c.ox + '</b><span>OX 문항</span></div></div>' +
       '<ol class="outline">' + (note.sections || []).map(function (s) {
         return '<li><span class="ol-badge">' + esc(s.badge || 'PART') + '</span><span class="ol-title">' + fmt(s.title || '') + '</span>' + (s.titleEn ? '<span class="ol-en">' + esc(s.titleEn) + '</span>' : '') + '</li>';
       }).join('') + '</ol>' +
+      (isMerged ? '<p class="merged-note">✂️ 원문 ' + sp.count + '파트를 하나의 노트로 병합했어요 — PART 번호 재정렬 · 중복 블록·OX 정리 완료</p>' : '') +
       '<p class="hint" style="margin-top:10px">7단계 완성 화면에서 이 노트를 <b>굿노트 / 교과서 / 치트시트 / 인포그래픽 / 세이지 / CORE POINT / 플로우차트</b> 7가지 디자인으로 바로 바꿔 볼 수 있어요.</p>' +
       '</div>';
   }
@@ -1073,13 +1301,29 @@
     var d = decisionPayload();
     $('#s5Summary').innerHTML = summaryChips() + '<span class="chip">✔ 반영 <b>' + d.accepted.length + '</b>건</span><span class="chip">무시 <b>' + d.ignored.length + '</b>건</span>';
 
-    var pGen = buildGeneratePrompt();
+    var sp5 = conceptSplit();
+    if (sp5.split && state.mode === 'copy' && !state.sample) {
+      var gStore = state.copyPartNotes || {};
+      if (gStore[state.copyPart || 1]) {
+        var remG = sp5.parts.filter(function (p) { return !gStore[p.index]; });
+        if (remG.length) state.copyPart = remG[0].index;
+      }
+    }
+    var gPart = activeCopyPart();
+    var pGen = buildGeneratePrompt(gPart ? gPart.text : null);
     renderPrecopy('gen', 'generate', pGen);
+    renderPartBar('generate');
+    if ($('#wholeNoteWrap')) $('#wholeNoteWrap').hidden = !(sp5.split && state.mode === 'copy' && !state.sample);
     $('#s5OneNote').innerHTML = state.note ? '한 번에 생성에서 받은 노트가 이미 있어요 — 그대로 6단계로 넘어가거나, 아래에서 다시 받은 노트로 바꿀 수 있어요.' : '';
 
-    var st = '';
-    if (state.loading === 'generate') st = loadingHtml('AI가 노트를 쓰고 있어요…', '‘' + NoteRender.DESIGN_NAMES[state.design] + '’ 구조로 섹션과 도식, 스스로 확인을 만들고 있어요');
-    else if (state.apiError && state.apiError.step === 'generate') st = errorHtml(state.apiError, 'generate');
+    var st = longProgressHtml('generate');
+    if (state.loading === 'generate') {
+      var pr = state.progress && state.progress.phase === 'generate' ? state.progress : null;
+      if (pr) {
+        var pp = conceptPart(pr.part) || { length: 0 };
+        st += loadingHtml('노트 작성 ' + pr.part + '/' + pr.total + ' 파트 만드는 중…', '파트 ' + pr.part + ' (' + pp.length.toLocaleString() + '자) — ‘' + NoteRender.DESIGN_NAMES[state.design] + '’ 구조로 섹션과 도식, 스스로 확인을 만들고 있어요');
+      } else st += loadingHtml('AI가 노트를 쓰고 있어요…', '‘' + NoteRender.DESIGN_NAMES[state.design] + '’ 구조로 섹션과 도식, 스스로 확인을 만들고 있어요');
+    } else if (state.apiError && state.apiError.step === 'generate') st += errorHtml(state.apiError, 'generate');
     $('#s5Status').innerHTML = st;
 
     var res = '';
@@ -1090,6 +1334,9 @@
     var extra = '';
     if (state.sample && state.mode === 'copy') {
       extra += '<details class="prompt-details"><summary>이 단계에서 복붙 AI가 쓰는 프롬프트 보기 (노트 작성)</summary><pre class="prompt-pre">' + esc(pGen) + '</pre></details>';
+    } else if (!state.sample && state.mode === 'copy' && sp5.split && !state.note) {
+      var gDone = sp5.parts.filter(function (p) { return state.copyPartNotes && state.copyPartNotes[p.index]; }).length;
+      if (gDone > 0) extra += '<div class="ok-banner">📋 파트별 노트 ' + gDone + '/' + sp5.count + ' 적용됨 — <b>파트 ' + (state.copyPart || 1) + '</b> 프롬프트를 복사해 이어서 진행해 주세요. 모두 모이면 자동으로 하나의 노트로 병합돼요.</div>';
     }
     $('#s5Extra').innerHTML = extra;
 
@@ -1100,20 +1347,43 @@
   /* ---------- STEP 6 ---------- */
   function review2ResultHtml(r) {
     var open = (r.issues || []).filter(function (it) { return it.fixed !== true; }).length;
-    var pass = r.verdict === 'pass' && open === 0;
+    var ps = r.patchStats || null;
+    var autoFixes = r.autoFixes || [];
+    var failedPatch = ps ? (ps.failed || 0) : autoFixes.filter(function (a) { return a.applied === false; }).length;
+    var openTotal = open + (r.undone ? 0 : failedPatch);
+    var pass = r.verdict === 'pass' && openTotal === 0 && !r.undone;
     var checks = r.checks || [];
     var out = '<div class="result-box">' +
-      '<div class="verdict-row"><span class="verdict-badge ' + (pass ? 'pass' : 'revise') + '">' + (pass ? '✅ 2차 전체 검토 통과' : '⚠ 수정 권장 ' + open + '건') + '</span>' +
+      '<div class="verdict-row"><span class="verdict-badge ' + (pass ? 'pass' : 'revise') + '">' + (pass ? '✅ 2차 전체 검토 통과' : '⚠ 수정 권장 ' + openTotal + '건') + '</span>' +
       (r.score ? '<span class="score-badge">품질 점수 ' + r.score + '/100</span>' : '') +
+      (ps ? '<span class="badge-soft ' + (failedPatch ? 'warn' : 'ok') + '">🔧 패치 ' + ps.applied + '/' + ps.total + ' 적용' + (failedPatch ? ' · 직접 확인 ' + failedPatch + '건' : '') + '</span>' : '') +
+      (r.undone ? '<span class="badge-soft warn">↩ 패치 되돌림 — 원래 노트 복원</span>' : '') +
       (state.sample ? '<span class="badge-soft sample">✨ 샘플 결과</span>' : '') + '</div>' +
       '<p class="result-summary">' + fmt(r.summary || '') + '</p>' +
       '<div class="checks">' + checks.map(function (c) {
         return '<div class="check-item ' + (c.status === 'warn' ? 'warn' : 'ok') + '"><div class="ci-top"><i class="ci-icon">' + (c.status === 'warn' ? '!' : '✔') + '</i>' + esc(c.area) + '</div><div class="ci-detail">' + fmt(c.detail || '—') + '</div></div>';
       }).join('') + '</div>';
-    if ((r.autoFixes || []).length) {
-      out += '<div class="sub-h">🔧 자동 수정 내역 ' + r.autoFixes.length + '건</div>' + r.autoFixes.map(function (a) {
-        return '<div class="autofix"><div class="af-where">' + esc(a.where || '노트') + '</div><div class="af-diff"><span class="af-before">' + esc(a.before || '') + '</span><span>→</span><span class="af-after">' + esc(a.after || '') + '</span></div>' + (a.reason ? '<div class="af-reason">이유: ' + esc(a.reason) + '</div>' : '') + '</div>';
+    if (autoFixes.length) {
+      var undoneAll = !!r.undone;
+      out += '<div class="sub-h">🔧 2차 검토 자동 수정 패치 ' + autoFixes.length + '건' +
+        (ps && !ps.sample ? ' — <span class="ps-ok">적용 ' + ps.applied + '건</span>' + (ps.failed ? ' · <span class="ps-fail">직접 확인 ' + ps.failed + '건</span>' : '') : '') +
+        (state.review2Undo ? ' <button type="button" class="btn ghost small" data-action="undo-review2">↩ 패치 적용 되돌리기</button>' : '') + '</div>';
+      out += autoFixes.map(function (a) {
+        var applied = a.applied !== false && !undoneAll;
+        var tag = undoneAll ? '↩ 되돌림' : (applied ? '✔ 적용됨' : '⚠ 직접 확인 필요');
+        return '<div class="autofix' + (applied ? '' : ' needcheck') + '">' +
+          '<div class="af-where"><span class="af-tag ' + (applied ? 'ok' : 'warn') + '">' + tag + '</span>' + esc(a.where || '노트') +
+          (a.sample ? ' <span class="af-path">샘플 미리보기</span>' : '') +
+          (a.legacyNote ? ' <span class="af-path">AI가 보낸 전체 노트로 교체</span>' : '') +
+          (a.path ? ' <code class="af-path">' + esc(a.path) + '</code>' : '') + '</div>' +
+          '<div class="af-diff"><span class="af-before">' + fmt(a.before || '') + '</span><span>→</span><span class="af-after">' + fmt(a.after || '') + '</span></div>' +
+          (a.reason ? '<div class="af-reason">이유: ' + esc(a.reason) + '</div>' : '') +
+          (!applied && !undoneAll ? '<div class="af-miss">이 문구를 현재 노트에서 정확히 찾지 못했어요. 노트에서 직접 검색해 고쳐 주세요.</div>' : '') +
+          '</div>';
       }).join('');
+    }
+    if ((r.missingFromConcept || []).length) {
+      out += '<div class="sub-h">📌 원문에 있지만 노트에서 못 찾은 개념 ' + r.missingFromConcept.length + '건</div><ul class="miss-list">' + r.missingFromConcept.map(function (m) { return '<li>' + esc(m) + '</li>'; }).join('') + '</ul>';
     }
     if ((r.issues || []).length) {
       out += '<div class="sub-h">검토에서 짚은 항목 ' + r.issues.length + '건</div>' + r.issues.map(function (it) {
@@ -1132,7 +1402,7 @@
     renderPrecopy('r2', 'review2', pR2);
 
     var st = '';
-    if (state.loading === 'review2') st = loadingHtml('2차 전체 검토 중…', '누락 항목 · 용어 일관성 · 예외 · 학년 수준 · 표기를 다시 확인하고 있어요');
+    if (state.loading === 'review2') st = loadingHtml('2차 전체 검토 중…', '원문 대비 누락 · 용어 일관성 · 예외 · 학년 수준 · 표기를 확인하고 최소 패치만 받고 있어요');
     else if (state.apiError && state.apiError.step === 'review2') st = errorHtml(state.apiError, 'review2');
     $('#s6Status').innerHTML = st;
 
@@ -1144,6 +1414,8 @@
     var extra = '';
     if (state.sample && state.mode === 'copy' && state.note) {
       extra += '<details class="prompt-details"><summary>이 단계에서 복붙 AI가 쓰는 프롬프트 보기 (2차 전체 검토)</summary><pre class="prompt-pre">' + esc(pR2) + '</pre></details>';
+    } else if (!state.sample && state.mode === 'copy' && String(state.conceptText || '').length > 12000) {
+      extra += '<div class="long-warn">⚠️ 원문이 12,000자를 넘어 2차 검토 프롬프트에는 앞 12,000자만 들어가요(잘린 부분은 프롬프트에 표시).</div>';
     }
     $('#s6Extra').innerHTML = extra;
 
@@ -1281,16 +1553,129 @@
       '<div class="guide-actions">' + retry + toCopy + toSample + '</div></div>';
   }
 
+  /* ---------- 긴 개념 자동 분할: 파트 상태 ---------- */
+  function longKey() {
+    var raw = String(state.conceptText || '');
+    var sp = conceptSplit();
+    return sp.count + '|' + raw.length + '|' + raw.slice(0, 40) + '|' + raw.slice(-40);
+  }
+  function ensureLongState() {
+    var key = longKey();
+    if (!state.longState || state.longState.key !== key) {
+      state.longState = { key: key, review1: { done: {}, results: {}, failed: {} }, generate: { done: {}, notes: {}, failed: {} }, decisionSig: null };
+    }
+    return state.longState;
+  }
+
+  async function runAutoReview1Long(sp) {
+    var ls = ensureLongState();
+    var box = ls.review1;
+    state.loading = 'review1'; state.apiError = null;
+    var usedModel = '';
+    for (var i = 0; i < sp.parts.length; i++) {
+      var part = sp.parts[i];
+      if (box.done[part.index]) continue;
+      box.failed[part.index] = null;
+      state.progress = { phase: 'review1', part: part.index, total: sp.count };
+      render();
+      try {
+        var res = await apiCall('review1', {
+          unit: state.unit, grade: state.grade, design: state.design,
+          conceptText: part.text,
+          images: part.index === 1 ? state.photos.map(function (p) { return { mimeType: p.mime, data: p.data }; }) : [],
+          hints: trapHintsFor(part.text),
+          partIndex: part.index, partTotal: sp.count
+        });
+        var r1 = normalizeReview1(res.data);
+        if (!r1.ok) { var e0 = new Error(r1.error); e0.code = 'BAD_SCHEMA'; throw e0; }
+        box.results[part.index] = r1.value; box.done[part.index] = true;
+        usedModel = usedModel || res.model;
+      } catch (err) {
+        box.failed[part.index] = normalizeApiError(err, 'review1');
+        state.apiError = box.failed[part.index];
+        state.loading = null; state.progress = null; render();
+        toast('1차 검토 파트 ' + part.index + '에서 문제가 생겼어요 — 실패한 파트만 다시 시도할 수 있어요');
+        return;
+      }
+    }
+    var issues = [], summaries = [];
+    sp.parts.forEach(function (part) {
+      var r = box.results[part.index]; if (!r) return;
+      if (r.summary) summaries.push('[파트 ' + part.index + '] ' + r.summary);
+      (r.issues || []).forEach(function (it, k) {
+        var copy = clone(it);
+        copy.id = 'p' + part.index + '-' + (it.id || ('r1-' + (k + 1)));
+        copy.location = copy.location ? ('[파트 ' + part.index + '] ' + copy.location) : ('[파트 ' + part.index + ']');
+        issues.push(copy);
+      });
+    });
+    state.review1 = { summary: summaries.join(' '), issues: issues, parts: sp.count };
+    state.decisions = {};
+    issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
+    state.note = null; state.review2 = null; state.currentId = null; state.review2Undo = null;
+    state.maxStep = Math.max(state.maxStep, 4);
+    state.loading = null; state.progress = null;
+    render();
+    toast('🤖 1차 검토 완료 — ' + sp.count + '파트 · 지적 ' + issues.length + '건' + (usedModel ? ' · ' + usedModel : ''));
+  }
+
+  async function runAutoGenerateLong(sp) {
+    var ls = ensureLongState();
+    var d = decisionPayload();
+    var sig = JSON.stringify(d.accepted.map(function (a) { return a.id + ':' + (a.corrected || a.suggestion || ''); })) + '|' + JSON.stringify(d.ignored.map(function (a) { return a.id; }));
+    if (!ls.decisionSig) ls.decisionSig = sig;
+    else if (ls.decisionSig !== sig) { ls.generate = { done: {}, notes: {}, failed: {} }; ls.decisionSig = sig; state.note = null; state.review2 = null; }
+    var box = ls.generate;
+    state.loading = 'generate'; state.apiError = null;
+    var usedModel = '';
+    for (var i = 0; i < sp.parts.length; i++) {
+      var part = sp.parts[i];
+      if (box.done[part.index]) continue;
+      box.failed[part.index] = null;
+      state.progress = { phase: 'generate', part: part.index, total: sp.count };
+      render();
+      try {
+        var res = await apiCall('generate', {
+          unit: state.unit, grade: state.grade, design: state.design,
+          conceptText: part.text, review1: state.review1, accepted: d.accepted, ignored: d.ignored,
+          partIndex: part.index, partTotal: sp.count
+        });
+        var nn = normalizeNote(res.data);
+        if (!nn.ok) { var e0 = new Error(nn.error); e0.code = 'BAD_SCHEMA'; throw e0; }
+        box.notes[part.index] = nn.value; box.done[part.index] = true;
+        usedModel = usedModel || res.model;
+      } catch (err) {
+        box.failed[part.index] = normalizeApiError(err, 'generate');
+        state.apiError = box.failed[part.index];
+        state.loading = null; state.progress = null; render();
+        toast('노트 작성 파트 ' + part.index + '에서 문제가 생겼어요 — 실패한 파트만 다시 시도할 수 있어요');
+        return;
+      }
+    }
+    var notes = sp.parts.map(function (p) { return box.notes[p.index]; }).filter(Boolean);
+    var merged = (window.NoteOps && NoteOps.mergeNotes) ? NoteOps.mergeNotes(notes, { unit: state.unit }) : notes[0];
+    var nm = normalizeNote(merged);
+    state.note = nm.ok ? nm.value : merged;
+    state.review2 = null; state.currentId = null; state.review2Undo = null;
+    state.maxStep = Math.max(state.maxStep, 6);
+    state.loading = null; state.progress = null;
+    render();
+    var c = NoteRender.countNote(state.note);
+    toast('🤖 노트 작성 완료 — ' + sp.count + '파트 병합 · ' + c.sections + '파트 노트' + (usedModel ? ' · ' + usedModel : ''));
+  }
+
   async function runAutoReview1() {
     if (state.loading) return;
+    var sp = conceptSplit();
+    if (sp.split && !state.sample) return runAutoReview1Long(sp);
     state.loading = 'review1'; state.apiError = null; render();
     try {
-      var res = await apiCall('review1', { unit: state.unit, grade: state.grade, conceptText: state.conceptText, images: state.photos.map(function (p) { return { mimeType: p.mime, data: p.data }; }), design: state.design });
+      var res = await apiCall('review1', { unit: state.unit, grade: state.grade, conceptText: state.conceptText, images: state.photos.map(function (p) { return { mimeType: p.mime, data: p.data }; }), design: state.design, hints: trapHintsAll() });
       var r1 = normalizeReview1(res.data);
       if (!r1.ok) { var e = new Error(r1.error); e.code = 'BAD_SCHEMA'; throw e; }
       state.review1 = r1.value; state.decisions = {};
       state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-      state.note = null; state.review2 = null; state.currentId = null;
+      state.note = null; state.review2 = null; state.currentId = null; state.review2Undo = null;
       state.maxStep = Math.max(state.maxStep, 4);
     } catch (err) { state.apiError = normalizeApiError(err, 'review1'); }
     state.loading = null; render();
@@ -1298,18 +1683,64 @@
   }
   async function runAutoGenerate() {
     if (state.loading || !state.review1) return;
+    var sp = conceptSplit();
+    if (sp.split && !state.sample) return runAutoGenerateLong(sp);
     state.loading = 'generate'; state.apiError = null; render();
     try {
       var d = decisionPayload();
       var res = await apiCall('generate', { unit: state.unit, grade: state.grade, design: state.design, conceptText: state.conceptText, review1: state.review1, accepted: d.accepted, ignored: d.ignored });
       var nn = normalizeNote(res.data);
       if (!nn.ok) { var e = new Error(nn.error); e.code = 'BAD_SCHEMA'; throw e; }
-      state.note = nn.value; state.review2 = null; state.currentId = null;
+      state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null;
       state.maxStep = Math.max(state.maxStep, 6);
     } catch (err) { state.apiError = normalizeApiError(err, 'generate'); }
     state.loading = null; render();
     if (state.note) toast('🤖 노트 작성 완료!' + modelNote(typeof res !== 'undefined' ? res : null));
   }
+
+  /* 2차 검토 결과를 현재 노트에 반영 — 패치(before→after) 안전 치환 + 실패 항목 투명 표시 + 되돌리기용 원본 */
+  function commitReview2(n2value, opts) {
+    opts = opts || {};
+    var val = n2value;
+    var original = state.note ? clone(state.note) : null;
+    var stats = { total: 0, applied: 0, failed: 0, legacy: false };
+    if (val.note) {
+      /* 구형 응답 호환: AI가 수정한 노트 전체(note)를 함께 보낸 경우 */
+      (val.autoFixes || []).forEach(function (f) { f.applied = true; f.legacyNote = true; });
+      stats.total = (val.autoFixes || []).length; stats.applied = stats.total; stats.legacy = true;
+      state.note = val.note;
+    } else if (!opts.noApply && (val.autoFixes || []).length && state.note) {
+      var r = (window.NoteOps && NoteOps.applyReviewPatches)
+        ? NoteOps.applyReviewPatches(state.note, val.autoFixes)
+        : { note: state.note, results: val.autoFixes, total: val.autoFixes.length, appliedCount: 0, failedCount: val.autoFixes.length };
+      state.note = r.note;
+      val.autoFixes = r.results;
+      stats.total = r.total; stats.applied = r.appliedCount; stats.failed = r.failedCount;
+    }
+    val.patchStats = stats;
+    val.undone = false;
+    var openUnsolved = (val.issues || []).filter(function (it) { return it.fixed !== true; }).length + stats.failed;
+    if (openUnsolved > 0) val.verdict = 'revise';
+    state.review2 = val;
+    state.review2Undo = (stats.applied > 0 && original && !opts.noApply && !opts.keepOriginalOff) ? original : null;
+    state.currentId = null;
+    state.maxStep = Math.max(state.maxStep, 7);
+  }
+
+  function undoReview2Patches() {
+    if (!state.review2Undo) { toast('되돌릴 패치가 없어요'); return; }
+    state.note = state.review2Undo;
+    state.review2Undo = null;
+    if (state.review2) {
+      state.review2.undone = true;
+      (state.review2.autoFixes || []).forEach(function (f) { f.undone = true; });
+      if (state.review2.patchStats) state.review2.patchStats.undone = true;
+      state.review2.verdict = 'revise';
+    }
+    render();
+    toast('↩ 2차 검토 패치 적용을 되돌렸어요 — 원래 노트로 복원했어요');
+  }
+
   async function runAutoReview2() {
     if (state.loading || !state.note) return;
     state.loading = 'review2'; state.apiError = null; render();
@@ -1317,11 +1748,13 @@
       var res = await apiCall('review2', { unit: state.unit, grade: state.grade, design: state.design, note: state.note, conceptText: state.conceptText });
       var n2 = normalizeReview2(res.data);
       if (!n2.ok) { var e = new Error(n2.error); e.code = 'BAD_SCHEMA'; throw e; }
-      state.review2 = n2.value; if (n2.value.note) state.note = n2.value.note; state.currentId = null;
-      state.maxStep = Math.max(state.maxStep, 7);
+      commitReview2(n2.value);
     } catch (err) { state.apiError = normalizeApiError(err, 'review2'); }
     state.loading = null; render();
-    if (state.review2) toast('🤖 2차 검토 완료!' + modelNote(typeof res !== 'undefined' ? res : null));
+    if (state.review2) {
+      var ps = state.review2.patchStats;
+      toast('🤖 2차 검토 완료' + (ps && ps.total ? ' — 패치 ' + ps.applied + '/' + ps.total + ' 적용' : '') + modelNote(typeof res !== 'undefined' ? res : null));
+    }
   }
 
   /* ============================================================
@@ -1366,7 +1799,10 @@
   }
   async function runSampleReview2(silent) {
     state.loading = 'review2'; state.apiError = null; render(); await sleep(950);
-    state.review2 = clone(SAMPLE.review2); state.currentId = null;
+    state.review2 = clone(SAMPLE.review2); state.currentId = null; state.review2Undo = null;
+    state.review2.autoFixes.forEach(function (f) { f.applied = true; f.sample = true; });
+    state.review2.patchStats = { total: state.review2.autoFixes.length, applied: state.review2.autoFixes.length, failed: 0, sample: true };
+    state.review2.undone = false;
     state.loading = null; state.maxStep = Math.max(state.maxStep, 7); render();
     if (!silent) toast('✨ 샘플 2차 검토 통과!');
   }
@@ -1375,7 +1811,9 @@
     state.review1 = clone(SAMPLE.review1); state.decisions = {};
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = clone(SAMPLE.note); state.review2 = clone(SAMPLE.review2);
-    state.sample = true; state.loading = null; state.apiError = null; state.currentId = null; state.autoPlaying = false;
+    state.review2.autoFixes.forEach(function (f) { f.applied = true; f.sample = true; });
+    state.review2.patchStats = { total: state.review2.autoFixes.length, applied: state.review2.autoFixes.length, failed: 0, sample: true };
+    state.sample = true; state.loading = null; state.apiError = null; state.currentId = null; state.autoPlaying = false; state.review2Undo = null;
     state.maxStep = 7; enterStep7();
   }
 
@@ -1492,6 +1930,87 @@
   }
   function openLibrary() { closeGuide(); confirmDelId = null; renderLibrary(); $('#libModal').hidden = false; }
   function closeLibrary() { $('#libModal').hidden = true; confirmDelId = null; }
+
+  /* ---------- 보관함 JSON 백업 내보내기 · 불러오기(중복 id 합치기) ---------- */
+  function exportLibraryBackup() {
+    if (!state.library.length) { toast('보관함이 비어 있어요 — 노트를 저장한 뒤 내보내 주세요'); return; }
+    var d = new Date();
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    var stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '-' + pad(d.getHours()) + pad(d.getMinutes());
+    var payload = { app: 'eng-note-studio', kind: 'library-backup', version: 1, exportedAt: d.toISOString(), count: state.library.length, library: state.library };
+    download('eng-note-library-backup-' + stamp + '.json', JSON.stringify(payload, null, 2), 'application/json');
+    toast('⬇ 보관함 노트 ' + state.library.length + '개를 JSON 백업 파일로 내보냈어요');
+  }
+
+  function libraryEntryFromNote(data) {
+    var nn = normalizeNote(data.note);
+    if (!nn.ok) return null;
+    var n = nn.value;
+    var title = [(n.meta && n.meta.title) || '학습 노트', n.meta && n.meta.subtitle].filter(Boolean).join(' ');
+    return {
+      id: 'n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6),
+      savedAt: data.exportedAt || new Date().toISOString(),
+      title: title, unit: data.unit || (n.meta && n.meta.unit) || '', grade: normGrade(data.grade, state.grade),
+      design: isDesign(data.design) ? data.design : 'goodnote',
+      note: n, review1: data.review1 || null, review2: data.review2 || null, decisions: data.decisions || {}, conceptText: data.conceptText || ''
+    };
+  }
+
+  function importLibraryBackupText(text) {
+    var data = null;
+    try { data = JSON.parse(String(text || '').replace(/^\uFEFF/, '')); } catch (e) { toast('⚠ 파일을 읽지 못했어요 — 깨진 JSON이거나 백업 파일이 아니에요. 보관함은 그대로예요'); return; }
+    var raw = null;
+    if (Array.isArray(data)) raw = data;
+    else if (data && typeof data === 'object' && Array.isArray(data.library)) raw = data.library;
+    else if (data && typeof data === 'object' && data.note && typeof data.note === 'object') {
+      var single = libraryEntryFromNote(data);
+      raw = single ? [single] : null;
+    }
+    if (!raw) { toast('⚠ 영어 노트 스튜디오 보관함 백업 JSON이 아니에요 — 보관함은 그대로예요'); return; }
+    var existing = {};
+    state.library.forEach(function (x) { existing[x.id] = 1; });
+    var add = [], dup = 0, bad = 0;
+    raw.forEach(function (it) {
+      if (!it || typeof it !== 'object' || !it.note || typeof it.note !== 'object' || !Array.isArray(it.note.sections) || !it.note.sections.length) { bad++; return; }
+      var nn = normalizeNote(it.note);
+      if (!nn.ok) { bad++; return; }
+      var id = str(it.id, '') || ('n_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6));
+      if (existing[id]) { dup++; return; }
+      existing[id] = 1;
+      var n = nn.value;
+      add.push({
+        id: id, savedAt: str(it.savedAt, new Date().toISOString()) || new Date().toISOString(),
+        title: str(it.title, [(n.meta && n.meta.title) || '학습 노트', n.meta && n.meta.subtitle].filter(Boolean).join(' ')),
+        unit: str(it.unit, (n.meta && n.meta.unit) || ''), grade: normGrade(it.grade, state.grade),
+        design: isDesign(it.design) ? it.design : 'goodnote', note: n,
+        review1: it.review1 || null, review2: it.review2 || null, decisions: it.decisions || {}, conceptText: it.conceptText || ''
+      });
+    });
+    if (!add.length) {
+      toast(dup ? ('이미 있는 노트예요 — 중복 ' + dup + '개를 건너뛰어 새로 추가된 노트가 없어요') : '불러올 수 있는 노트가 없어요 — 기존 보관함은 그대로예요');
+      return;
+    }
+    var before = state.library.slice();
+    var merged = add.concat(state.library).sort(function (a, b) {
+      var ta = Date.parse(a.savedAt) || 0, tb = Date.parse(b.savedAt) || 0;
+      return tb - ta;
+    });
+    if (merged.length > 24) merged.length = 24;
+    state.library = merged;
+    var saved = persistLibrary();
+    if (!saved) { state.library = before; persistLibrary(); toast('⚠ 저장 공간이 부족해 불러오기를 취소했어요 — 기존 보관함은 그대로예요'); return; }
+    renderLibrary();
+    toast('✅ 보관함에 ' + add.length + '개 추가' + (dup ? ' · 중복 ' + dup + '개 건너뜀' : '') + (bad ? ' · 잘못된 항목 ' + bad + '개 무시' : ''));
+  }
+
+  function importLibraryBackupFile(file) {
+    if (!file) return;
+    if (file.size > 8 * 1024 * 1024) { toast('⚠ 파일이 너무 커요 (8MB 초과) — 보관함은 그대로예요'); return; }
+    var reader = new FileReader();
+    reader.onload = function () { importLibraryBackupText(reader.result); };
+    reader.onerror = function () { toast('⚠ 파일을 읽지 못했어요 — 보관함은 그대로예요'); };
+    reader.readAsText(file, 'utf-8');
+  }
   function openGuide() { closeLibrary(); $('#guideModal').hidden = false; var c = $('#guideCard'); if (c && c.focus) { try { c.focus({ preventScroll: true }); } catch (e) { c.focus(); } } }
   function closeGuide() { $('#guideModal').hidden = true; }
 
@@ -1504,6 +2023,7 @@
     state.design = isDesign(it.design) ? it.design : 'goodnote';
     state.grade = normGrade(it.grade, state.grade); state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
     state.conceptText = it.conceptText || state.conceptText; state.sample = false; state.currentId = it.id; state.maxStep = 7; state.apiError = null; state.loading = null;
+    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     closeLibrary(); savePrefs(); goStep(7);
     toast('🗂 보관함에서 노트를 열었어요');
   }
@@ -1525,12 +2045,17 @@
     var r2 = null, noteVal = nn.value;
     if (val.review2) {
       var n2 = normalizeReview2(val.review2);
-      if (n2.ok) { r2 = n2.value; if (r2.note) noteVal = r2.note; }
+      if (n2.ok) {
+        r2 = n2.value; if (r2.note) noteVal = r2.note;
+        r2.autoFixes.forEach(function (f) { f.applied = true; f.legacyNote = true; });
+        r2.patchStats = { total: r2.autoFixes.length, applied: r2.autoFixes.length, failed: 0, legacy: true };
+      }
     }
     state.sample = false; state.review1 = r1.value; state.decisions = {};
     state.confirmCopy = null;
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = noteVal; state.review2 = r2; state.currentId = null; state.apiError = null;
+    state.note = noteVal; state.review2 = r2; state.currentId = null; state.apiError = null; state.review2Undo = null;
+    state.longState = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
     state.maxStep = Math.max(state.maxStep, r2 ? 7 : 6);
     render();
     var c = NoteRender.countNote(state.note);
@@ -1542,10 +2067,42 @@
     if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
     var r1 = normalizeReview1(parsed.value);
     if (!r1.ok) return showJsonError(el, { message: r1.error });
-    state.sample = false; state.review1 = r1.value; state.decisions = {};
-    state.confirmCopy = null;
+    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    var sp = conceptSplit();
+    if (sp.split && state.mode === 'copy') {
+      var partNo = state.copyPart || 1;
+      state.copyR1Parts = state.copyR1Parts || {};
+      state.copyR1Parts[partNo] = r1.value;
+      var remaining = sp.parts.filter(function (p) { return !state.copyR1Parts[p.index]; });
+      if (remaining.length) {
+        state.copyPart = remaining[0].index; state.review1 = null; render();
+        toast('✅ 파트 ' + partNo + '/' + sp.count + ' 1차 검토 적용 — 다음은 파트 ' + state.copyPart + ' 프롬프트를 복사해 주세요');
+        return;
+      }
+      var issues = [], su = [];
+      sp.parts.forEach(function (p) {
+        var r = state.copyR1Parts[p.index]; if (!r) return;
+        if (r.summary) su.push('[파트 ' + p.index + '] ' + r.summary);
+        (r.issues || []).forEach(function (it, k) {
+          var c2 = clone(it);
+          c2.id = 'p' + p.index + '-' + (it.id || ('r1-' + (k + 1)));
+          c2.location = c2.location ? ('[파트 ' + p.index + '] ' + c2.location) : ('[파트 ' + p.index + ']');
+          issues.push(c2);
+        });
+      });
+      state.review1 = { summary: su.join(' '), issues: issues, parts: sp.count };
+      state.decisions = {};
+      issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
+      state.note = null; state.review2 = null; state.currentId = null; state.copyPart = 1;
+      state.maxStep = Math.max(state.maxStep, 4);
+      render();
+      toast('✅ 1차 검토 ' + sp.count + '파트 모두 적용 완료 — 지적 ' + issues.length + '건');
+      return;
+    }
+    state.review1 = r1.value; state.decisions = {};
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = null; state.review2 = null; state.currentId = null; state.apiError = null;
+    state.note = null; state.review2 = null; state.currentId = null;
+    state.longState = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1; state.review2Undo = null;
     state.maxStep = Math.max(state.maxStep, 4);
     render();
     toast('✅ 1차 검토 결과를 적용했어요 — 지적 ' + state.review1.issues.length + '건');
@@ -1556,7 +2113,33 @@
     if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
     var nn = normalizeNote(parsed.value);
     if (!nn.ok) return showJsonError(el, { message: nn.error });
-    state.sample = false; state.note = nn.value; state.review2 = null; state.confirmCopy = null; state.currentId = null; state.apiError = null;
+    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    var sp = conceptSplit();
+    var wholeChk = $('#pasteWholeNote');
+    var asWhole = !sp.split || state.mode !== 'copy' || !!(wholeChk && wholeChk.checked);
+    if (!asWhole) {
+      var partNo = state.copyPart || 1;
+      state.copyPartNotes = state.copyPartNotes || {};
+      state.copyPartNotes[partNo] = nn.value;
+      var remaining = sp.parts.filter(function (p) { return !state.copyPartNotes[p.index]; });
+      if (remaining.length) {
+        state.copyPart = remaining[0].index; state.note = null; state.review2 = null; state.review2Undo = null; render();
+        toast('✅ 파트 ' + partNo + '/' + sp.count + ' 노트 적용 — 다음은 파트 ' + state.copyPart + ' 프롬프트를 복사해 주세요');
+        return;
+      }
+      var notes = sp.parts.map(function (p) { return state.copyPartNotes[p.index]; }).filter(Boolean);
+      var merged = (window.NoteOps && NoteOps.mergeNotes) ? NoteOps.mergeNotes(notes, { unit: state.unit }) : notes[0];
+      var nm = normalizeNote(merged);
+      state.note = nm.ok ? nm.value : merged;
+      state.review2 = null; state.currentId = null; state.review2Undo = null; state.copyPart = 1;
+      state.maxStep = Math.max(state.maxStep, 6);
+      render();
+      var cM = NoteRender.countNote(state.note);
+      toast('✅ ' + sp.count + '파트 병합 완료 — ' + cM.sections + '파트 · ' + cM.blocks + '블록');
+      return;
+    }
+    state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null;
+    state.longState = null; state.copyPartNotes = {}; state.copyPart = 1;
     state.maxStep = Math.max(state.maxStep, 6);
     render();
     var c = NoteRender.countNote(state.note);
@@ -1568,14 +2151,12 @@
     if (!parsed.ok) return showJsonError(el, { message: parsed.message, snippet: parsed.snippet });
     var n2 = normalizeReview2(parsed.value);
     if (!n2.ok) return showJsonError(el, { message: n2.error });
-    state.sample = false; state.review2 = n2.value;
-    if (n2.value.note) state.note = n2.value.note;
-    state.confirmCopy = null;
-    state.currentId = null; state.apiError = null;
-    state.maxStep = Math.max(state.maxStep, 7);
+    state.sample = false; state.confirmCopy = null; state.apiError = null;
+    commitReview2(n2.value);
     render();
-    var open = state.review2.issues.filter(function (it) { return it.fixed !== true; }).length;
-    toast(open ? ('✅ 2차 검토 적용 — 수정 권장 ' + open + '건') : '✅ 2차 검토 적용 — 통과!');
+    var ps = state.review2.patchStats || { applied: 0, total: 0, failed: 0 };
+    var open = (state.review2.issues || []).filter(function (it) { return it.fixed !== true; }).length + (ps.failed || 0);
+    toast(open ? ('✅ 2차 검토 적용 — 패치 ' + ps.applied + '/' + ps.total + ' 적용 · 수정 권장 ' + open + '건') : ('✅ 2차 검토 적용 — 패치 ' + ps.applied + '/' + ps.total + ' 적용 · 통과!'));
   }
 
   /* ============================================================
@@ -1617,6 +2198,11 @@
     });
     $('#libBtn').addEventListener('click', openLibrary);
     $('#libClose').addEventListener('click', closeLibrary);
+    $('#libExportBtn').addEventListener('click', exportLibraryBackup);
+    $('#libImportInput').addEventListener('change', function (e) {
+      var f = e.target.files && e.target.files[0]; e.target.value = '';
+      if (f) importLibraryBackupFile(f);
+    });
     $('#libModal').addEventListener('click', function (e) { if (e.target.dataset.close) closeLibrary(); });
     $('#guideBtn').addEventListener('click', openGuide);
     $('#guideClose').addEventListener('click', closeGuide);
@@ -1641,14 +2227,14 @@
 
     /* STEP 1 */
     $('#unitInput').addEventListener('input', function (e) { state.unit = e.target.value; onConceptEdited(); });
-    $('#conceptInput').addEventListener('input', function (e) { state.conceptText = e.target.value; updateCount(); onConceptEdited(); });
+    $('#conceptInput').addEventListener('input', function (e) { state.conceptText = e.target.value; updateCount(); onConceptEdited(); scheduleTrapCheck(); });
     $('#txtFile').addEventListener('change', function (e) {
       var f = e.target.files && e.target.files[0]; e.target.value = '';
       if (!f) return;
       if (f.size > 400 * 1024) { toast('파일이 너무 커요 — 400KB 이하 .txt 파일을 올려 주세요'); return; }
       var reader = new FileReader();
       reader.onload = function () {
-        state.conceptText = String(reader.result || '').replace(/^\uFEFF/, '').slice(0, 30000);
+        state.conceptText = String(reader.result || '').replace(/^\uFEFF/, '');
         state.sample = false; resetFromConcept();
         $('#txtName').textContent = f.name + ' 불러옴';
         $('#conceptInput').value = state.conceptText; updateCount(); render();
@@ -1658,8 +2244,14 @@
       reader.readAsText(f, 'utf-8');
     });
     $('#clearInputBtn').addEventListener('click', function () {
-      state.conceptText = ''; $('#conceptInput').value = ''; $('#txtName').textContent = ''; updateCount(); onConceptEdited();
+      state.conceptText = ''; $('#conceptInput').value = ''; $('#txtName').textContent = ''; updateCount(); onConceptEdited(); renderTrapAndLong();
       if (state.sample) { render(); } else toast('입력 내용을 비웠어요');
+    });
+    document.addEventListener('change', function (e) {
+      var t = e.target && e.target.closest ? e.target.closest('[data-trap-pick]') : null;
+      if (!t) return;
+      state.trapPick[t.dataset.trapPick] = t.checked;
+      renderTrapAndLong();
     });
     $('#photoInput').addEventListener('change', function (e) {
       var files = Array.prototype.slice.call(e.target.files || []); e.target.value = '';
@@ -1760,8 +2352,18 @@
     $('#backTo6').addEventListener('click', function () { goStep(6); });
     $('#newNoteBtn').addEventListener('click', resetAll);
 
-    /* 동적 버튼 (복사 전 확인 카드 · 안내 카드 · 보관함) */
+    /* 동적 버튼 (복사 전 확인 카드 · 안내 카드 · 보관함 · 함정 체크 · 파트 선택 · 패치 되돌리기) */
     document.addEventListener('click', function (e) {
+      var trTog = e.target.closest('#trapToggle');
+      if (trTog) { state.trapOpen = !state.trapOpen; renderTrapAndLong(); return; }
+      var trAll = e.target.closest('[data-trap-all]');
+      if (trAll) {
+        var on = trAll.dataset.trapAll === 'on';
+        state.trapFindings.forEach(function (f) { state.trapPick[f.key] = on; });
+        renderTrapAndLong(); return;
+      }
+      var ppBtn = e.target.closest('[data-copy-part]');
+      if (ppBtn) { state.copyPart = +ppBtn.dataset.copyPart || 1; state.confirmCopy = null; render(); return; }
       var cpBtn = e.target.closest('[data-copy]');
       if (cpBtn) { handleCopyClick(cpBtn.dataset.copy); return; }
       var insBtn = e.target.closest('[data-pc-inspect]');
@@ -1779,6 +2381,7 @@
         var act = a.dataset.action;
         if (act === 'switch-copy') { state.apiError = null; state.mode = 'copy'; savePrefs(); render(); toast('📋 복붙 AI 모드로 전환했어요 — 프롬프트를 복사해 최상급 AI에 붙여넣어요'); }
         else if (act === 'use-sample') { runSampleToEnd(); toast('✨ 샘플 결과로 완성 화면을 열었어요'); }
+        else if (act === 'undo-review2') { undoReview2Patches(); }
         else if (act === 'retry') { var s = a.dataset.step; if (s === 'review1') runAutoReview1(); else if (s === 'generate') runAutoGenerate(); else if (s === 'review2') runAutoReview2(); }
         return;
       }
@@ -1813,6 +2416,8 @@
     state.step = 1; state.maxStep = 1; state.sample = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null;
     state.apiError = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
+    state.longState = null; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
+    state.trapFindings = []; state.trapPick = {};
     state.unit = ''; state.conceptText = ''; state.photos = [];
     $('#unitInput').value = ''; $('#conceptInput').value = ''; $('#txtName').textContent = '';
     updateCount(); renderPhotos(); render(); window.scrollTo(0, 0);
@@ -1837,5 +2442,16 @@
   else init();
 
   /* 테스트·디버그용 (읽기 전용 노출) */
-  window.EngNoteStudio = { state: state, _internal: { tryParseJson: tryParseJson, normalizeReview1: normalizeReview1, normalizeNote: normalizeNote, normalizeReview2: normalizeReview2, buildSheet: NoteRender.buildSheet, inspectPrompt: inspectPrompt, precopyStatus: precopyStatus } };
+  window.EngNoteStudio = {
+    state: state,
+    _internal: {
+      tryParseJson: tryParseJson, normalizeReview1: normalizeReview1, normalizeNote: normalizeNote, normalizeReview2: normalizeReview2,
+      buildSheet: NoteRender.buildSheet, inspectPrompt: inspectPrompt, precopyStatus: precopyStatus,
+      buildReview1Prompt: buildReview1Prompt, buildGeneratePrompt: buildGeneratePrompt, buildReview2Prompt: buildReview2Prompt, buildOneShotPrompt: buildOneShotPrompt,
+      conceptSplit: conceptSplit, activeCopyPart: activeCopyPart, trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
+      commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, longProgressHtml: longProgressHtml, renderTrapAndLong: renderTrapAndLong,
+      applyReview2Result: function (raw) { var n = normalizeReview2(raw); if (!n.ok) return n; commitReview2(n.value); render(); return { ok: true, patchStats: state.review2.patchStats }; },
+      exportLibraryBackup: exportLibraryBackup, importLibraryBackupText: importLibraryBackupText
+    }
+  };
 })();

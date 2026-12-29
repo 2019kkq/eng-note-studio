@@ -16,6 +16,8 @@ eng-note-studio/
 ├── index.html            # 7단계 스튜디오 화면 (모바일 390px · 데스크톱 1280px 반응형)
 ├── styles.css            # 스튜디오 UI CSS
 ├── render.js             # 노트 JSON → A4 HTML 렌더러 7종 + 인쇄용 NOTE_CSS
+├── note_ops.js           # 긴 개념 자동 분할 · 파트별 NoteDoc 병합 · 2차 검토 패치 안전 치환 (순수 JS)
+├── trap_check.js         # 0원 단골 어법 함정 사전 체크 (브라우저 규칙 26종 · AI 호출 없음)
 ├── samples.js            # 샘플 체험 데이터 (영어 어법 Part 1~4 · 1차 검토 · 노트 · 2차 검토)
 ├── app.js                # 7단계 흐름 · 두 모드 · 프롬프트 조립 · JSON 파싱 · 보관함(localStorage)
 ├── api/note.js           # Vercel Serverless Function (Gemini 호출 · JSON 검증 · 키 미설정 안내)
@@ -25,6 +27,15 @@ eng-note-studio/
 ├── favicon.svg · favicon-32.png · icon-192.png · icon-512.png · apple-touch-icon.png
 └── README.md
 ```
+
+---
+
+## 1.5 2차 업그레이드 (2차 검토 패치 · 긴 개념 자동 분할 · 0원 사전 체크)
+
+- **2차 검토(`review2`) 패치 전용** — AI가 노트 JSON 전체를 다시 출력하지 않고 `autoFixes: [{ where, section?, path?, before, after, reason }]` 최소 변경 패치만 돌려줘요. 서버 `ctx3`에는 원문 `conceptText`(상한 12,000자, 초과 시 명시 문구)가 함께 들어가 “원문에서 빠진 내용” 검사가 실제로 동작하고, 앱(`note_ops.js` `applyReviewPatches`)이 현재 노트에 정확 치환해요. 못 찾은 패치는 `⚠ 직접 확인 필요`로 투명하게 표시하고, `↩ 패치 적용 되돌리기`로 원래 노트를 복원할 수 있어요. 구형 응답(수정된 `note` 전체 포함)도 호환됩니다.
+- **긴 개념 자동 분할·병합** — 원문이 **2,500자**를 넘으면 문단·소제목·문장 경계로 자동 분할(파트당 최대 2,400자). 자동 AI는 파트별로 1차 검토 → 노트 작성 후 하나의 `NoteDoc`으로 병합(PART 번호 재정렬·중복 블록/OX/치트시트 정리)하고 진행 표(`1/4 파트 만드는 중…`) · 실패한 파트만 재시도 버튼을 보여 줘요. 복붙 AI는 파트 선택 바로 파트별 프롬프트를 복사·적용하고 모두 모이면 자동 병합. 원문이 상한을 넘으면 프롬프트에 `잘렸어요` 표시를 붙여 조용히 자르지 않아요.
+- **AI 비용 0원 사전 체크** — 1단계에서 입력 즉시 `trap_check.js`가 가정법 `If I was` · 감정분사 혼동 · `with + O + 분사` · `Neither A nor B` 수일치 · `most of them` 콤마 · be/감각동사+부사 · 사역동사/5형식 수동태 · 당위성 `(should)` · 관계대명사 · 현수분사 등 26개 패턴을 의심 포인트로 보여 줘요. 체크한 항목은 1차 검토 프롬프트(자동 AI `hints` / 복붙 AI 참고 포인트)로 넘어갑니다. 오탐 가능성을 함께 안내합니다.
+- **마무리** — 표지 `핵심 수정` 칸은 한 줄 최대 4칸(`Math.min(n,4)`)으로 줄바꿈, 7단계에 `‘배경 그래픽’` 켜기 안내, 보관함 모달에 **JSON 백업 내보내기 / JSON 불러오기(중복 id 합치기)** 추가.
 
 ---
 
@@ -154,6 +165,8 @@ vercel dev                # → http://localhost:3000
 | `review2` | `{ unit, grade, design, note }` | `{ verdict:"pass"\|"revise", score, summary, checks[5], issues[], autoFixes[], note? }` |
 
 - `grade`는 학년을 나누지 않고 항상 `고1~3 전체`로 정규화해요(예전 `고1`·`고2`·`고3` 값이나 저장값이 들어와도 오류 없이 통합 기준으로 매핑).
+- `review2`는 `note`와 함께 `conceptText`(원문 · 상한 12,000자)를 보내면 패치 전용 응답 `data: { verdict, score, summary, checks[], issues[], autoFixes[{ where, section, path, before, after, reason }], missingFromConcept[], legacyNote }`로 정규화돼요. `note` 전체가 함께 온 구형 응답은 `legacyNote:true`로 표시하고 앱이 그대로 호환 처리합니다.
+- `review1`은 `hints[]`(0원 사전 체크 참고 포인트, 최대 10줄)를 받아 프롬프트에 참고 섹션으로 넣습니다.
 - 성공: `200 { ok:true, step, model, modelDefault, fallbackUsed, thinking:{requested,level}, attempts[], data, usage }`
 - 키 없음: `200 { ok:false, code:"NO_API_KEY", message, setup[3], modelDefault:"gemini-helium", models[3] }`
 - 잘못된 요청: `400 { ok:false, code:"BAD_REQUEST"\|"BAD_STEP" }`
@@ -173,6 +186,7 @@ vercel dev                # → http://localhost:3000
 - 7단계 **🖨 인쇄 / PDF 저장** → 인쇄 창에서 대상 **‘PDF로 저장’** → A4 세로 PDF가 돼요. (`@page { size: A4 portrait; margin: 0 }` + `print-color-adjust: exact`라서 모눈종이·형광펜 배경까지 그대로 찍혀요.)
 - **⬇ HTML 내보내기**로 받은 파일은 CSS·폰트 링크가 들어 있는 자기완결 파일이라, 브라우저로 열어 `Ctrl/Cmd + P`로 같은 A4 PDF를 만들 수 있어요.
 - **⬇ JSON 내보내기**는 노트 + 1차 검토 + 반영/유지 결정 + 2차 검토가 들어 있어 다른 기기로 옮기거나 다시 붙여넣을 수 있어요.
+- **🗂 보관함 → ⬇ JSON 백업 내보내기 / ⬆ JSON 불러오기(합치기)** — PC와 아이폰의 보관함을 파일 하나로 옮겨요. 불러오면 기존 보관함을 덮어쓰지 않고 같은 `id`는 건너뛰어 합치며, 깨진 파일은 토스트만 띄우고 보관함을 그대로 둬요.
 - 아이폰 사파리: 공유 → **인쇄** → 두 손가락으로 벌려 미리보기 → **‘PDF로 저장’**.
 
 ---
@@ -185,3 +199,5 @@ vercel dev                # → http://localhost:3000
 - 신규 4종(`infographic` · `sage_grammar` · `core_point` · `flowchart`)과 경량화한 `cheat`의 A4 인쇄 PDF, 내보낸 HTML, 가로 넘침 0건 확인
 - `api/note.js` 핸들러를 브라우저/QuickJS 샌드박스에서 직접 실행해 `NO_API_KEY`·`BAD_STEP`·`BAD_KEY`·`BAD_JSON`·정상 경로(모킹된 fetch) 검증
 - 콘솔 에러 0건 · 가로 넘침 0건
+- v2 단위 테스트(Node 18): `api/note.js` review2 패치 스키마·`ctx3` conceptText·12,000자 절단 안내·큰 노트 안전 압축·hints·모델 체인/thinking LOW/JSON 복구, `note_ops.js` 분할(2,500자 이하 무분할·6,000자 이상 문단 경계·초장문)·병합(PART 재정렬·중복 제거·OX 10개)·패치 적용(정상/복수/미발견/경로 지정/공백 유연/중복 방지), `trap_check.js` 26개 패턴 적중·정상 문장 27개 오탐 0 — 26/26 PASS (기존 16/16 PASS)
+- v2 Playwright(1280px · 390px): 기존 회귀 84/84, 신규 기능 152/152(0원 사전 체크·긴 개념 자동 분할/진행/실패 파트 재시도/병합·review2 패치/되돌리기/구형 호환·복붙 AI 파트 UI), 추가 개선 58/58(표지 4칸 줄바꿈·배경 그래픽 안내·보관함 JSON 백업/합치기/오류 보호) — ALL PASS

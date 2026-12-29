@@ -179,7 +179,7 @@
       '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
       '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
       (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
-        '<ol class="cf-list" style="grid-template-columns:repeat(' + fixes.length + ',1fr)">' +
+        '<ol class="cf-list" style="grid-template-columns:repeat(' + Math.min(fixes.length, 4) + ',minmax(0,1fr))">' +
         fixes.map(function (f, i) {
           return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
             (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';

@@ -14,6 +14,10 @@
        LOW 는 추론을 켠 채로 남겨 두면서 속도를 확보하는 단계입니다 (minimal/끄기는 쓰지 않음).
        · 모델이 thinking 설정을 400 으로 거부하면 같은 모델을 thinking 설정만 빼고 한 번 더 시도합니다.
        · 환경변수 GEMINI_THINKING_LEVEL(MEDIUM|HIGH|XHIGH)로 더 깊은 추론을 켤 수 있습니다.
+   · 2차 검토(review2)는 노트 JSON 전체를 다시 출력하지 않고, 최소 변경 패치 배열
+       (autoFixes: before → after · reason · 선택 path/section)만 받습니다. buildPlan 의 ctx3 에는
+       원문 conceptText(상한 12,000자, 넘으면 명시적 안내 문구)가 함께 들어가 “원문에서 빠진 내용”
+       검사가 실제로 가능합니다.
    · 키가 없으면 HTTP 200 + { ok:false, code:"NO_API_KEY", setup:[...] } 로
      친절한 설정 가이드를 돌려줍니다 (클라이언트가 안내 카드 + 복붙 모드 전환 버튼 표시)
    ============================================================ */
@@ -23,6 +27,9 @@ var DEFAULT_MODEL = 'gemini-helium';
 var FALLBACK_MODELS = ['gemini-4-hydrogen', 'gemini-3.8-flash'];
 var API_BASE = 'https://generativelanguage.googleapis.com/v1beta/models';
 var MAX_CONCEPT = 18000;
+var MAX_REVIEW2_CONCEPT = 12000;
+var NOTE_JSON_MAX = 90000;
+var MAX_HINTS = 10;
 var MAX_IMAGES = 4;
 var MAX_IMAGE_B64 = 3600000;
 /* Vercel maxDuration 60초 안에서 JSON 응답을 끝까지 돌려주기 위한 시간 예산 */
@@ -36,7 +43,7 @@ var THINKING_LEVELS = { review1: 'LOW', review2: 'LOW', generate: 'LOW' };
 var VALID_THINKING_LEVELS = ['MINIMAL', 'LOW', 'MEDIUM', 'HIGH', 'XHIGH'];
 var RETRYABLE_HTTP = { 429: true, 500: true, 502: true, 503: true, 504: true };
 var RETRYABLE_TEXT = /high demand|overload|temporarily|try again|timeout|timed? ?out|aborted|deadline|unavailable|not found|unsupported|not supported|resource_exhausted|internal error|service error/i;
-var MAX_TOKENS = { review1: 8192, generate: 32768, review2: 32768 };
+var MAX_TOKENS = { review1: 8192, generate: 32768, review2: 12288 };
 
 function buildModelChain(envModel) {
   var first = String(envModel == null ? '' : envModel).trim() || DEFAULT_MODEL;
@@ -136,6 +143,11 @@ function promptReview1(ctx) {
     '<<<원문',
     ctx.conceptText || '(텍스트 없음 — 첨부된 사진을 읽어서 정리)',
     '원문끝>>>',
+    (ctx.hints && ctx.hints.length ? [
+      '',
+      '[0원 사전 체크 참고 포인트 — 규칙 기반 의심 목록(오탐 가능). 원문에서 실제로 맞는지 확인하고 틀린 것만 issues에 넣어라]',
+      ctx.hints.map(function (h, i) { return (i + 1) + '. ' + h; }).join('\n')
+    ].join('\n') : ''),
     '',
     '[할 일 — 1차 개념 검토]',
     '원문에서 ① 사실과 다른 오류 ② 모호하거나 잘못된 표기 ③ 빠진 예외·조건 ④ 오탈자·어색한 설명을 찾아라.',
@@ -198,6 +210,17 @@ function promptGenerate(ctx) {
 }
 
 function promptReview2(ctx) {
+  var concept = String(ctx.conceptText || '');
+  var conceptBlock = concept.trim()
+    ? [
+        '[개념 원문' + (ctx.conceptCut ? ' — 길어서 앞부분만 첨부' : '') + ']',
+        '<<<원문',
+        concept,
+        '원문끝>>>',
+        (ctx.conceptCut ? '- ※ 원문이 길어 일부만 첨부했다. 누락(missingFromConcept) 검사는 위에 보인 원문 범위 안에서만 판단하라.' : ''),
+        ''
+      ]
+    : ['[개념 원문]', '(원문 없음 — NOTE_JSON만으로 검사)', ''];
   return [
     '[역할] 너는 완성된 학습 노트를 최종 검수하는 교정 교사다.',
     '',
@@ -207,26 +230,34 @@ function promptReview2(ctx) {
     JSON.stringify(ctx.note),
     'NOTE_JSON끝>>>',
     '',
-    '[할 일 — 2차 전체 검토]',
-    '노트 전체를 다시 읽고 5개 영역을 검사하라.',
-    '1. 누락 항목 — 원문 개념 중 노트에 빠진 것',
+  ].concat(conceptBlock).concat([
+    '[할 일 — 2차 전체 검토 (패치 전용 · 전체 노트 재출력 금지)]',
+    '※ 가장 중요: 노트 JSON 전체를 다시 출력하지 마라. 응답에는 아래 “검토 + 최소 패치 JSON”만 담고, "note" 필드는 절대 넣지 마라.',
+    '노트 전체와 원문을 비교하며 5개 영역을 검사하라.',
+    '1. 누락 항목 — 원문 개념 중 노트에 빠진 것(있으면 missingFromConcept에 적어라)',
     '2. 앞뒤 용어 일관성 — 같은 개념을 다른 이름으로 쓴 곳',
     '3. 예외 누락 — 빠진 예외·조건',
     '4. 학년 수준 적합성 — ' + ctx.grade + ' 기준(' + GRADES[ctx.grade] + ')에 비해 너무 어렵거나 쉬운 설명',
     '5. 표기 오류 — 오탈자·문장부호·어색한 표현',
-    '- 간단한 표기·문장 문제는 네가 직접 고쳐 최종 note에 반영하고 autoFixes에 before → after와 이유를 적어라.',
-    '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 네가 고친 항목은 "fixed": true와 fixNote.',
-    '- 고친 내용이 없으면 note 필드는 생략해도 된다. 수정본을 낼 때는 원래 note 전체(모든 섹션·final)를 그대로 다시 출력하라.',
+    '- 간단한 표기·문장·용어 문제는 네가 직접 고치되, 노트를 다시 쓰지 말고 autoFixes 배열에 “최소 변경 패치”로만 적어라.',
+    '  · before: NOTE_JSON의 문자열 값 안에 지금 그대로 들어 있는 정확한 문장/구절(이스케이프 전 실제 텍스트). 짧고 고유하게(보통 4~40자). 말줄임(…, ...) 금지.',
+    '  · after: before 자리에 그대로 바꿔 넣을 고친 텍스트.',
+    '  · reason: 고친 이유 한 줄. where: 위치 설명(예: "Part 2 · formula 1-2"). section(선택): "PART 2" 또는 섹션 제목. path(선택): 예 "sections[1].blocks[0].formula".',
+    '  · 한 패치 = 한 구절만. 전체 노트·전체 섹션·전체 블록을 before/after에 넣지 마라. 최대 10개, 정말 필요한 것만.',
+    '  · 고칠 것이 없으면 autoFixes는 []로 둔다.',
+    '- 개념 자체의 큰 오류처럼 구조를 바꿔야 하는 문제만 issues에 "fixed": false로 남겨라. 패치로 고친 항목은 "fixed": true와 fixNote.',
+    '- 고친 내용이 없어도 verdict·score·summary·checks·issues·missingFromConcept·autoFixes는 항상 모두 포함하라.',
+    '- verdict: 남은 큰 문제가 없으면 "pass", 있으면 "revise". score: 0~100.',
     '',
-    '[출력 JSON 스키마]',
+    '[출력 JSON 스키마 — 이 구조 하나만, note 필드 없음]',
     '{ "verdict": "pass 또는 revise", "score": 0~100, "summary": "총평 2문장",',
-    '  "checks": [ { "area": "누락 항목", "status": "ok|warn", "detail": "한 줄 설명" }, ... 5개 영역 모두 ],',
+    '  "checks": [ { "area": "누락 항목|앞뒤 용어 일관성|예외 누락|학년 수준 적합성|표기 오류", "status": "ok|warn", "detail": "한 줄 설명" } ... 5개 영역 모두 ],',
     '  "issues": [ { "id": "r2-1", "severity": "error|caution|suggestion", "title": "...", "detail": "...", "fixed": true, "fixNote": "고친 내용" } ],',
-    '  "autoFixes": [ { "where": "어느 위치", "before": "고치기 전", "after": "고친 후", "reason": "이유" } ],',
-    '  "note": { ...수정된 NoteDoc 전체(수정 없으면 생략)... } }',
+    '  "autoFixes": [ { "where": "어느 위치", "section": "PART 2 (선택)", "path": "sections[1].blocks[0].formula (선택)", "before": "고치기 전 정확한 구절", "after": "고친 구절", "reason": "이유" } ],',
+    '  "missingFromConcept": [ "원문에 있지만 노트에서 못 찾은 개념 (없으면 [])" ] }',
     '',
     COMMON_RULES
-  ].filter(function (l) { return l !== ''; }).join('\n');
+  ]).filter(function (l) { return l !== ''; }).join('\n');
 }
 
 /* ---------------- 요청 검증 ---------------- */
@@ -247,34 +278,97 @@ function normImages(arr) {
   return out;
 }
 
+/* 원문을 상한 안에서 자르되, 잘랐으면 반드시 명시적인 안내 문구를 붙인다 (조용한 절단 금지) */
+function conceptWithNotice(raw, max) {
+  var t = String(raw == null ? '' : raw).replace(/\u0000/g, '');
+  if (t.length <= max) return { text: t, cut: false, length: t.length };
+  var rest = t.length - max;
+  return {
+    text: t.slice(0, max) + '\n[…원문이 길어 여기서 ' + rest.toLocaleString() + '자가 잘렸어요. 파트별로 나눠 진행하면 빠짐없이 처리돼요.]',
+    cut: true, length: t.length
+  };
+}
+
+function cleanHints(arr) {
+  if (!Array.isArray(arr)) return [];
+  var out = [];
+  for (var i = 0; i < arr.length && out.length < MAX_HINTS; i++) {
+    var h = cleanStr(arr[i], 220);
+    if (h) out.push(h);
+  }
+  return out;
+}
+
+function truncateDeep(node, depth, maxStr) {
+  if (depth > 12) return '';
+  if (typeof node === 'string') return node.length > maxStr ? node.slice(0, maxStr) + '…' : node;
+  if (Array.isArray(node)) return node.map(function (x) { return truncateDeep(x, depth + 1, maxStr); });
+  if (node && typeof node === 'object') {
+    var o = {};
+    for (var k in node) { if (Object.prototype.hasOwnProperty.call(node, k)) o[k] = truncateDeep(node[k], depth + 1, maxStr); }
+    return o;
+  }
+  return node;
+}
+
+/* 노트 JSON 이 상한보다 크면 중간을 잘라 JSON 이 깨지지 않게 “안전하게 압축”한다 */
+function compactNoteForReview(note) {
+  var full = null;
+  try { full = JSON.parse(JSON.stringify(note)); } catch (e) { throw bad('검토할 노트(note)를 읽지 못했어요.'); }
+  var len = JSON.stringify(full).length;
+  if (len <= NOTE_JSON_MAX) return { note: full, compacted: false, length: len };
+  var c = JSON.parse(JSON.stringify(full));
+  if (Array.isArray(c.sections)) {
+    c.sections = c.sections.slice(0, 8).map(function (s) {
+      if (s && Array.isArray(s.blocks)) s.blocks = s.blocks.slice(0, 14).map(function (b) { return truncateDeep(b, 0, 500); });
+      return s;
+    });
+  }
+  if (c.final && typeof c.final === 'object') c.final = truncateDeep(c.final, 0, 500);
+  if (c.corrections) c.corrections = truncateDeep(c.corrections.slice(0, 8), 0, 300);
+  if (c.meta) c.meta = truncateDeep(c.meta, 0, 300);
+  var len2 = JSON.stringify(c).length;
+  if (len2 > NOTE_JSON_MAX) {
+    c = truncateDeep(c, 0, 220);
+    if (Array.isArray(c.sections)) c.sections = c.sections.map(function (s) { if (s && Array.isArray(s.blocks)) s.blocks = s.blocks.slice(0, 10); return s; });
+    len2 = JSON.stringify(c).length;
+  }
+  return { note: c, compacted: true, length: len2 };
+}
+
 function buildPlan(step, body) {
   var unit = cleanStr(body.unit, 80) || '단원 미지정';
   var grade = normGrade(body.grade);
   var design = normDesign(body.design);
-  var conceptText = String(body.conceptText == null ? '' : body.conceptText).slice(0, MAX_CONCEPT);
   var maxOut = MAX_TOKENS[step];
   if (step === 'review1') {
     var imgs = normImages(body.images);
-    if (!conceptText.trim() && !imgs.length) throw bad('개념 텍스트나 사진이 필요해요.');
-    var ctx = { unit: unit, grade: grade, design: design, conceptText: conceptText, imageCount: imgs.length };
+    var c1 = conceptWithNotice(body.conceptText, MAX_CONCEPT);
+    if (!c1.text.trim() && !imgs.length) throw bad('개념 텍스트나 사진이 필요해요.');
+    var ctx = { unit: unit, grade: grade, design: design, conceptText: c1.text, imageCount: imgs.length, hints: cleanHints(body.hints) };
     var parts = [{ text: promptReview1(ctx) }];
     imgs.forEach(function (im) { parts.push({ inlineData: { mimeType: im.mimeType, data: im.data } }); });
-    return { parts: parts, maxTokens: maxOut };
+    return { parts: parts, maxTokens: maxOut, meta: { conceptCut: c1.cut, conceptLength: c1.length } };
   }
   if (step === 'generate') {
     var r1 = (body.review1 && typeof body.review1 === 'object') ? body.review1 : null;
-    if (!conceptText.trim() && !r1) throw bad('개념 텍스트 또는 1차 검토 결과가 필요해요.');
+    var c2 = conceptWithNotice(body.conceptText, MAX_CONCEPT);
+    if (!c2.text.trim() && !r1) throw bad('개념 텍스트 또는 1차 검토 결과가 필요해요.');
     var accepted = Array.isArray(body.accepted) ? body.accepted.slice(0, 12) : [];
     var ignored = Array.isArray(body.ignored) ? body.ignored.slice(0, 12) : [];
-    var ctx2 = { unit: unit, grade: grade, design: design, conceptText: conceptText, accepted: accepted, ignored: ignored };
-    return { parts: [{ text: promptGenerate(ctx2) }], maxTokens: maxOut };
+    var ctx2 = { unit: unit, grade: grade, design: design, conceptText: c2.text, accepted: accepted, ignored: ignored };
+    return { parts: [{ text: promptGenerate(ctx2) }], maxTokens: maxOut, meta: { conceptCut: c2.cut, conceptLength: c2.length } };
   }
-  // review2
+  // review2 — 원문(conceptText) + 노트 JSON 을 함께 넣고, 최소 패치(autoFixes)만 받는다
   var note = body.note;
   if (!note || typeof note !== 'object' || Array.isArray(note) || !Array.isArray(note.sections) || !note.sections.length) throw bad('검토할 노트(note.sections)가 필요해요.');
-  var noteJson = JSON.stringify(note).slice(0, 60000);
-  var ctx3 = { unit: unit, grade: grade, design: design, note: JSON.parse(noteJson) };
-  return { parts: [{ text: promptReview2(ctx3) }], maxTokens: maxOut };
+  var noteCheck = compactNoteForReview(note);
+  var c3 = conceptWithNotice(body.conceptText, MAX_REVIEW2_CONCEPT);
+  var ctx3 = {
+    unit: unit, grade: grade, design: design, note: noteCheck.note,
+    conceptText: c3.text, conceptCut: c3.cut, conceptLength: c3.length
+  };
+  return { parts: [{ text: promptReview2(ctx3) }], maxTokens: maxOut, meta: { conceptCut: c3.cut, conceptLength: c3.length, noteCompacted: noteCheck.compacted, noteLength: noteCheck.length } };
 }
 
 /* ---------------- JSON 추출 (코드펜스 제거 + 약한 구문 오류 보정) ---------------- */
@@ -429,8 +523,36 @@ function validateStep(step, parsed) {
     return { ok: true, data: n };
   }
   var r = (parsed.review2 && typeof parsed.review2 === 'object') ? parsed.review2 : parsed;
-  if (!r.verdict && !r.checks && !r.summary && !r.autoFixes) return { ok: false, reason: '검토 항목이 없어요', message: '2차 검토 응답에 verdict·checks 같은 항목이 없어요.' };
-  return { ok: true, data: r };
+  var hasAny = r.verdict || r.checks || r.summary || Array.isArray(r.autoFixes) || Array.isArray(r.patches) || Array.isArray(r.issues) || Array.isArray(r.missingFromConcept) || r.note;
+  if (!hasAny) return { ok: false, reason: '검토 항목이 없어요', message: '2차 검토 응답에 verdict·checks 같은 항목이 없어요.' };
+  /* 2차 검토는 패치 전용(autoFixes) — patch 별칭도 받아 autoFixes로 통일한다 */
+  var rawFixes = Array.isArray(r.autoFixes) ? r.autoFixes : (Array.isArray(r.patches) ? r.patches : []);
+  var autoFixes = rawFixes.filter(function (f) { return f && typeof f === 'object'; }).slice(0, 20).map(function (f) {
+    return {
+      where: cleanStr(f.where || f.location || '', 120),
+      section: cleanStr(f.section || '', 80),
+      path: cleanStr(f.path || '', 120),
+      before: String(f.before == null ? '' : f.before).slice(0, 2000),
+      after: String(f.after == null ? '' : f.after).slice(0, 2000),
+      reason: cleanStr(f.reason || '', 300)
+    };
+  }).filter(function (f) { return f.before.trim() && f.after !== f.before; });
+  var issues = Array.isArray(r.issues) ? r.issues.filter(function (x) { return x && typeof x === 'object'; }).slice(0, 20) : [];
+  var missing = Array.isArray(r.missingFromConcept) ? r.missingFromConcept.map(function (x) {
+    return cleanStr(typeof x === 'string' ? x : ((x && (x.item || x.text || x.title || x.concept)) || ''), 240);
+  }).filter(Boolean).slice(0, 12) : [];
+  var data = {
+    verdict: r.verdict === 'pass' ? 'pass' : (r.verdict ? 'revise' : undefined),
+    score: r.score,
+    summary: cleanStr(r.summary || '', 800),
+    checks: Array.isArray(r.checks) ? r.checks.filter(function (x) { return x && typeof x === 'object'; }).slice(0, 12) : [],
+    issues: issues,
+    autoFixes: autoFixes,
+    missingFromConcept: missing,
+    legacyNote: !!(r.note && typeof r.note === 'object' && Array.isArray(r.note.sections))
+  };
+  if (data.legacyNote) data.note = r.note;
+  return { ok: true, data: data };
 }
 
 /* ---------------- 모델 체인 실행: 실패하면 다음 모델로 자동 전환 ---------------- */
@@ -592,6 +714,8 @@ module.exports._test = {
   GRADES: GRADES, normGrade: normGrade, DESIGNS: DESIGNS, normDesign: normDesign,
   DEFAULT_MODEL: DEFAULT_MODEL, FALLBACK_MODELS: FALLBACK_MODELS,
   ATTEMPT_TIMEOUT_MS: ATTEMPT_TIMEOUT_MS, TOTAL_BUDGET_MS: TOTAL_BUDGET_MS, THINKING_LEVELS: THINKING_LEVELS,
+  MAX_CONCEPT: MAX_CONCEPT, MAX_REVIEW2_CONCEPT: MAX_REVIEW2_CONCEPT, NOTE_JSON_MAX: NOTE_JSON_MAX, MAX_TOKENS: MAX_TOKENS,
+  conceptWithNotice: conceptWithNotice, compactNoteForReview: compactNoteForReview, cleanHints: cleanHints,
   buildModelChain: buildModelChain, resolveThinkingLevel: resolveThinkingLevel,
   callGemini: callGemini, generateValid: generateValid, classifyUpstream: classifyUpstream
 };

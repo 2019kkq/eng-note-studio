@@ -85,6 +85,23 @@
         </div>
       </div>
 
+      <!-- 0원 단골 어법 함정 사전 체크 (AI 호출 없음) -->
+      <div class="trap-card" id="trapCard" hidden>
+        <div class="trap-head">
+          <span class="trap-title">🛡 AI 부르기 전 0원 사전 체크</span>
+          <span class="trap-badge warn" id="trapBadge">의심 0곳 · AI 0원</span>
+          <button type="button" class="trap-toggle" id="trapToggle" aria-expanded="true">접기 ▴</button>
+        </div>
+        <div id="trapBody">
+          <p class="trap-note">규칙 기반(브라우저 안 순수 JS) · <b>AI 호출 0원</b> · 오탐이 있을 수 있으니 “의심 포인트”로만 확인하세요. 체크한 항목은 1차 검토 프롬프트에 참고로 넘어가요.</p>
+          <ul class="trap-list" id="trapList"></ul>
+          <div class="trap-foot" id="trapFoot"></div>
+        </div>
+      </div>
+
+      <!-- 긴 개념 자동 분할 안내 -->
+      <div class="long-note" id="longNote" hidden></div>
+
       <div class="photo-zone" id="photoZone">
         <div class="lbl-row"><span class="lbl">교과서 · 필기 사진 <span class="only-auto">자동 AI 모드</span></span><span class="hint">최대 4장 · 보내기 전에 자동으로 용량을 줄여요</span></div>
         <label class="photo-drop" for="photoInput">
@@ -198,12 +215,14 @@
       </div>
 
       <div class="copy-panel" id="s3Copy">
+        <div class="part-bar" id="s3PartBar" hidden></div>
         <div class="copy-tabs" role="tablist" aria-label="복붙 AI 진행 방식">
           <button type="button" class="ctab on" id="copyTabOne" data-tab="one">🚀 한 번에 생성 (추천)</button>
           <button type="button" class="ctab" id="copyTabStep" data-tab="step">🪜 단계별로 하기</button>
         </div>
         <div id="s3OnePanel">
           <p class="copy-guide">아래 프롬프트를 복사해 <b>ChatGPT · Gemini · Claude</b> 등 원하는 최상급 AI에 붙여넣으세요. <b>1차 검토 → 노트 작성 → 2차 검토</b>를 한 번에 해서 JSON 하나로 돌려줘요.</p>
+          <div id="s3OneWarn"></div>
           <div class="precopy" id="pcOneShot"></div>
           <div class="field mt14">
             <label class="lbl" for="pasteOneShot">AI가 답한 JSON 붙여넣기</label>
@@ -268,12 +287,13 @@
       </div>
 
       <div class="copy-panel" id="s5Copy">
+        <div class="part-bar" id="s5PartBar" hidden></div>
         <p class="copy-guide">2번 — <b>노트 작성</b> 프롬프트를 복사해 AI에 붙여넣고, 받은 노트 JSON을 붙여넣으세요. <span class="hint" id="s5OneNote"></span></p>
         <div class="precopy" id="pcGen"></div>
         <div class="field mt14">
           <label class="lbl" for="pasteNote">AI가 답한 노트 JSON 붙여넣기</label>
           <textarea class="textarea paste" id="pasteNote" spellcheck="false" placeholder='예) { "meta": { … }, "sections": [ … ], "final": { … } }'></textarea>
-          <div class="row mt8"><button type="button" class="btn soft" id="applyNote">JSON 적용하기</button></div>
+          <div class="row mt8"><button type="button" class="btn soft" id="applyNote">JSON 적용하기</button><label class="whole-chk" id="wholeNoteWrap" hidden><input type="checkbox" id="pasteWholeNote"> 이 JSON은 전체 노트예요 (파트 병합 없이 바로 적용)</label></div>
           <div class="json-error" id="errNote" hidden></div>
         </div>
       </div>
@@ -344,6 +364,7 @@
           <button type="button" data-zoom="fit" class="on">맞춤</button><button type="button" data-zoom="100">100%</button>
         </div>
       </div>
+      <p class="print-hint print-hint-bg">🖨 인쇄 창에서 <b>‘배경 그래픽’</b> 옵션을 꼭 켜야 모눈·형광펜·색상이 그대로 출력돼요!</p>
       <p class="hint print-hint">A4 세로(210×297mm) · <b>인쇄 / PDF 저장</b>을 누르고 인쇄 창에서 <b>‘PDF로 저장’</b>을 고르면 A4 PDF가 돼요. 디자인은 재생성 없이 위 버튼으로 즉시 바뀌어요.</p>
     </div>
     <div class="pv-viewport" id="pvViewport">
@@ -364,6 +385,11 @@
   <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="libTitle">
     <div class="modal-head"><h3 id="libTitle">🗂 내 노트 보관함</h3><button type="button" class="icon-btn" id="libClose" aria-label="닫기">✕</button></div>
     <p class="hint">이 브라우저(localStorage)에만 저장돼요. 다른 기기와 자동으로 동기화되지는 않아요.</p>
+    <div class="lib-backup">
+      <button type="button" class="btn soft small" id="libExportBtn">⬇ JSON 백업 내보내기</button>
+      <label class="btn ghost small file-btn">⬆ JSON 불러오기(합치기)<input type="file" id="libImportInput" accept=".json,application/json" hidden></label>
+      <span class="hint" id="libBackupHint">PC ↔ 아이폰 보관함을 옮길 때 쓰세요 · 불러오면 기존 보관함에 중복 없이 합쳐져요</span>
+    </div>
     <div class="lib-list" id="libList"></div>
   </div>
 </div>
@@ -404,6 +430,14 @@
         </ol>
       </section>
       <section class="usage-sec">
+        <h4>🆕 2차 검토·긴 개념·0원 사전 체크</h4>
+        <ul class="usage-tips">
+          <li><b>2차 검토</b>는 노트 전체를 다시 쓰지 않고 <b>최소 패치(before → after)</b>만 받아 빠르게 고쳐요. 적용된 패치는 <b>↩ 되돌리기</b> 가능!</li>
+          <li><b>긴 개념(2,500자 초과)</b>은 문단·소제목 경계로 자동 분할 → 파트별로 만든 뒤 <b>하나의 노트로 병합</b>해요.</li>
+          <li><b>🛡 0원 사전 체크</b> — 1단계에서 AI 없이 단골 어법 함정을 먼저 의심 포인트로 잡아 줘요.</li>
+        </ul>
+      </section>
+      <section class="usage-sec">
         <h4>🖨️ A4 PDF·인쇄 꿀팁</h4>
         <ul class="usage-tips">
           <li>인쇄 창에서 <b>‘배경 그래픽’</b> 켜기 — 모눈·형광펜·색상 그대로 나와요!</li>
@@ -424,6 +458,8 @@
 
 <script src="samples.js"></script>
 <script src="render.js"></script>
+<script src="note_ops.js"></script>
+<script src="trap_check.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
