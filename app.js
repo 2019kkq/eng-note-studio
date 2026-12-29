@@ -24,10 +24,10 @@
   var SEV = { error: '오류', caution: '주의', suggestion: '보완 제안' };
   var BLOCK_TYPES = { formula: 1, bullets: 1, cards: 1, table: 1, flow: 1, transform: 1, example: 1, tree: 1, check: 1, callout: 1 };
   var CHECK_AREAS = ['누락 항목', '앞뒤 용어 일관성', '예외 누락', '학년 수준 적합성', '표기 오류'];
-  var TIP_JSON = '코드펜스(```json)와 앞뒤 설명은 자동으로 지워요. 그래도 안 되면 AI에게 “설명 없이 JSON 객체 하나만 다시 출력해 줘”라고 부탁해 보세요.';
+  var TIP_JSON = '```json 코드블록과 앞뒤 설명은 자동으로 지워요. AI 답변은 코드박스 오른쪽 위 복사 버튼 한 번으로 복사해 오세요. 그래도 안 되면 AI에게 “설명 없이 ```json 코드블록 안에 JSON 객체 하나만 다시 출력해 줘”라고 부탁해 보세요.';
 
   var AI = window.AIRecommend || null;
-  var CONTINUE_PROMPT_DEFAULT = '[이어 쓰기 요청]\n위 JSON이 중간에 끊겼습니다. 끊긴 지점부터 끝까지 마크다운/설명 없이 이어서 출력해 주세요.';
+  var CONTINUE_PROMPT_DEFAULT = '[이어 쓰기 요청]\n위 JSON이 중간에 끊겼습니다. 끊긴 지점부터 끝까지 이어서 출력하되, 복사 버튼이 생기도록 반드시 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에 이어지는 JSON만 출력하세요. 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요.';
 
   var state = {
     mode: 'copy', /* 복붙 AI 전용 — 고정값 (예전 localStorage에 \'auto\'가 있어도 loadPrefs에서 강제로 copy로 바꾼다) */
@@ -118,7 +118,7 @@
      ============================================================ */
   var COMMON_RULES = [
     '[필수 규칙]',
-    '1. 응답은 반드시 JSON 객체 하나만 출력하세요. 마크다운 코드펜스(```)나 앞뒤 설명 문장을 붙이지 마세요.',
+    '1. 복사 버튼이 생기도록 반드시 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에만 유효한 JSON 객체 하나를 출력하세요. 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요.',
     '2. 모든 설명은 한국어로 쓰고, 영어 용어·예문은 원문 그대로 둡니다. 고등학생이 바로 읽을 수 있게 쉽고 정확하게 씁니다.',
     '3. 텍스트 강조는 세 가지만: **노랑 형광펜**(핵심 어구·공식), !!빨강!!(함정·오답 주의), ++민트++(정답 포인트). 그 외 마크다운(제목 #, 목록 -, 굵게 __ 등)은 쓰지 마세요.',
     '4. 원문에 없는 내용을 지어내지 말고, 문법 설명은 정확하게(틀린 규칙 금지) 씁니다.',
@@ -263,6 +263,8 @@
       '{ "summary": "전체 총평 2~3문장",',
       '  "issues": [ { "id": "r1-1", "severity": "error|caution|suggestion", "title": "지적 한 줄 제목", "location": "원문의 어느 부분", "problem": "무엇이 왜 문제인지 2~3문장", "evidence": "수정 근거 한 줄", "suggestion": "어떻게 고칠지", "corrected": "고친 표현 예시" } ] }',
       '',
+      '[최종 출력] 위 1차 검토 JSON을 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에만 출력하라. 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요.',
+      '',
       COMMON_RULES
     ].filter(function (l) { return l !== ''; }).join('\n');
   }
@@ -321,7 +323,7 @@
       '',
       COMMON_RULES,
       '',
-      '[최종 출력] 위 NoteDoc JSON 객체 하나만 출력하라.'
+      '[최종 출력] 위 NoteDoc JSON을 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에만 출력하라. 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요.'
     ].filter(function (l) { return l !== ''; }).join('\n');
   }
 
@@ -369,6 +371,8 @@
       '  "autoFixes": [ { "where": "어느 위치", "section": "PART 2 (선택)", "path": "sections[1].blocks[0].formula (선택)", "before": "고치기 전 정확한 구절", "after": "고친 구절", "reason": "이유" } ],',
       '  "missingFromConcept": [ "원문에 있지만 노트에서 못 찾은 개념 (없으면 []) ] }',
       '',
+      '[최종 출력] 위 검토 JSON을 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에만 출력하라. 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요.',
+      '',
       COMMON_RULES
     ].filter(function (l) { return l !== ''; }).join('\n');
   }
@@ -392,7 +396,7 @@
       'STEP A. 1차 개념 검토 → review1: 오류·모호한 표기·빠진 예외·오탈자를 찾아라. (issues 최대 8개, severity는 error/caution/suggestion, evidence·corrected 포함)',
       'STEP B. 노트 작성 → note: review1의 모든 수정을 반영한 확정 개념으로 NoteDoc을 만들어라. (섹션마다 check 1개 이상, final의 cheatRows·ox 10문항·checklist 포함, corrections 3~6개)',
       'STEP C. 2차 전체 검토 → review2: 완성된 note를 5개 영역(누락 항목·앞뒤 용어 일관성·예외 누락·학년 수준 적합성(' + state.grade + ' 기준: ' + gradeSpec(state.grade) + ')·표기 오류)으로 검사하라. 간단한 표기·문장 문제는 note에서 직접 고치고 autoFixes에 적어라.',
-      'STEP D. 최종 출력은 아래 JSON 하나만 (review2 안에는 note를 넣지 말고, 수정된 최종 note는 최상위 note에 담아라):',
+      'STEP D. 최종 출력은 아래 JSON 하나만, 복사 버튼이 생기도록 ```json 으로 시작해 ``` 로 끝나는 코드블록 하나 안에 출력하라 (review2 안에는 note를 넣지 말고, 수정된 최종 note는 최상위 note에 담아라; 코드블록 밖에는 어떤 설명 문장도 쓰지 마세요):',
       '{ "review1": { "summary": "...", "issues": [ ... ] }, "note": { ...최종 NoteDoc 전체... }, "review2": { "verdict": "pass|revise", "score": 0~100, "summary": "...", "checks": [ ...5개... ], "issues": [ ... ], "autoFixes": [ ... ] } }',
       '',
       '[review1 스키마]',
@@ -1007,12 +1011,14 @@
     };
     var req = reqMap[kind] || reqMap.oneshot;
     var missing = req.filter(function (k) { return text.indexOf(k) < 0; });
-    var hasRule = text.indexOf('[필수 규칙]') >= 0 && text.indexOf('JSON 객체 하나만') >= 0;
+    var hasRule = text.indexOf('[필수 규칙]') >= 0 && text.indexOf('JSON 객체 하나를') >= 0;
+    var hasCodeBlockRule = text.indexOf('```json') >= 0 && text.indexOf('코드블록 하나 안에만') >= 0 && text.indexOf('코드블록 밖에는 어떤 설명 문장도 쓰지 마세요') >= 0;
     var patchRuleOk = kind !== 'review2' || (text.indexOf('note 필드 없음') >= 0 && text.indexOf('전체 노트 재출력 금지') >= 0);
     if (missing.length) push('JSON 출력 형식 규칙', 'fail', '스키마 키 누락: ' + missing.join(', '));
     else if (!hasRule) push('JSON 출력 형식 규칙', 'warn', 'JSON 전용 출력 규칙([필수 규칙])이 빠져 있어요');
+    else if (!hasCodeBlockRule) push('JSON 출력 형식 규칙', 'warn', '복사 버튼용 ```json 코드블록 출력 지시가 빠져 있어요');
     else if (!patchRuleOk) push('JSON 출력 형식 규칙', 'warn', '2차 검토 패치 전용 지시 문구가 빠져 있어요');
-    else push('JSON 출력 형식 규칙', 'pass', '스키마 키 ' + req.length + '개 · JSON 전용 규칙 확인' + (kind === 'review2' ? ' · 패치 전용' : ''));
+    else push('JSON 출력 형식 규칙', 'pass', '스키마 키 ' + req.length + '개 · JSON 전용 규칙 확인 · ```json 코드블록 지시 확인' + (kind === 'review2' ? ' · 패치 전용' : ''));
 
     /* 6. 결정 사항 반영 */
     if (kind === 'generate') {
