@@ -6,8 +6,9 @@
             trapCount, trapCategories, keywords, long, parts, step }
        · oneshot은 6가지 신호(분량·함정·킬러 문법·구조 밀도·디자인 복잡도·영어 비중)를
          점수화해 승리 요인과 (Claude N : ChatGPT M) 점수를 reason에 담는다.
-   · recommendDesign(conceptText, traps) — 입력 글 특징(분량·파트·함정·절차/비교/공식/복습 표현)을
-     점수화해 8종 디자인 중 1위 추천 + 이유 1줄 + 2위 참고를 돌려준다.
+   · recommendDesign(conceptText, traps, ctx) — 입력 글 특징(분량·파트·함정·절차/비교/공식/복습 표현)을
+     점수화해 8종 디자인 중 TOP 3(1·2·3위)를 돌려준다. ctx.purpose(공부 목적: auto|understand|error|cram|review|tablet)로
+     목적별 가중치를 더해 순위를 실시간 재계산한다(auto는 기존 글 분석 결과와 100% 동일).
    · buildContinuePrompt(partialText) — AI 답변이 중간에 끊겼을 때 "이어서 써 줘" 1줄 프롬프트
    · diagnoseJson(raw, errMessage) / looksTruncated(raw, errMessage) — JSON 실패 진단
    · aiTargetUrl('chatgpt'|'claude'), AI_LABELS, aiLabel()
@@ -350,17 +351,66 @@
     return Math.max(1, count, sizeParts);
   }
 
+  /* ============================================================
+     공부 목적 선택 칩 → 디자인 가중치 (순수 함수)
+     · auto(기본값)는 가중치 0이라 지금까지의 글 분석 결과와 100% 동일하다.
+     · 목적을 고르면 글 분석 점수 + 목적 보너스를 더해 TOP 3 순위를 다시 매긴다.
+     ============================================================ */
+  var DESIGN_PURPOSES = [
+    { key: 'auto', label: '자동(글 분석)', short: '자동', weights: {} },
+    { key: 'understand', label: '처음 이해', short: '처음 이해', weights: { textbook: 18, flowchart: 10, infographic: 6 } },
+    { key: 'error', label: '오답 정리', short: '오답 정리', weights: { sage_grammar: 18, core_point: 10 } },
+    { key: 'cram', label: '시험 직전 암기', short: '시험 직전 암기', weights: { cheat: 18, core_point: 10 } },
+    { key: 'review', label: '복습용', short: '복습용', weights: { cornell: 18, goodnote: 10 } },
+    { key: 'tablet', label: '태블릿 필기', short: '태블릿 필기', weights: { goodnote: 18, flowchart: 10 } }
+  ];
+  /* 목적이 붙은 디자인은 글 길이·신호와 상관없이 그 목적에 맞는 이유를 1줄로 설명한다 */
+  var DESIGN_PURPOSE_REASONS = {
+    understand: {
+      textbook: '처음 배우는 개념을 차분히 읽으며 이해하는 교과서형 요약',
+      flowchart: '절차·판별 순서를 화살표로 따라가며 이해하는 도식',
+      infographic: '핵심 구조를 한눈에 잡는 딥그린 인포그래픽'
+    },
+    error: {
+      sage_grammar: '틀리기 쉬운 함정과 오답을 색으로 짚어 주는 어법 끝 정리',
+      core_point: '헷갈리는 두 개념을 2단으로 나눠 대조하는 오답 정리'
+    },
+    cram: {
+      cheat: '공식·예외·OX를 10초에 훑는 2쪽 초압축 치트시트',
+      core_point: '핵심만 2단으로 나눠 시험 직전 빠르게 되짚는 요약'
+    },
+    review: {
+      cornell: '키워드 큐로 질문하며 되짚는 코넬 복습 노트',
+      goodnote: '부담 없이 자유롭게 다시 정리하는 모눈종이 노트'
+    },
+    tablet: {
+      goodnote: '태블릿 펜으로 자유롭게 필기하기 좋은 5mm 모눈종이',
+      flowchart: '화살표 노드를 손으로 그리며 따라가는 필기 도식'
+    }
+  };
+  function purposeInfo(key) {
+    var k = String(key == null ? '' : key).trim().toLowerCase();
+    for (var i = 0; i < DESIGN_PURPOSES.length; i++) if (DESIGN_PURPOSES[i].key === k) return DESIGN_PURPOSES[i];
+    return DESIGN_PURPOSES[0];
+  }
+  function normalizePurpose(key) { return purposeInfo(key).key; }
+  function purposeLabel(key) { return purposeInfo(key).label; }
+
   /**
-   * 입력 개념 글에 어울리는 디자인 1종을 추천한다(순수 함수).
+   * 입력 개념 글에 어울리는 디자인 TOP 3를 추천한다(순수 함수).
    * @param {string} conceptText 개념 원문
    * @param {Array|Object|number|null} traps 사전 체크 결과(생략 시 TrapCheck로 자동 계산)
+   * @param {Object} [ctx] { parts?: number, purpose?: 'auto'|'understand'|'error'|'cram'|'review'|'tablet' }
    * @returns {{design:string,name:string,index:number,circled:string,reason:string,
    *            second:?{design:string,name:string,index:number,circled:string,score:number,reason:string},
-   *            scores:Object,empty:boolean,length:number,partCount:number,trapCount:number,
+   *            top3:Array<{rank:number,design:string,name:string,index:number,circled:string,score:number,base:number,bonus:number,reason:string,purposeTag:string}>,
+   *            scores:Object,baseScores:Object,purpose:string,purposeLabel:string,empty:boolean,length:number,partCount:number,trapCount:number,
    *            keywords:string[],signals:Object}}
    */
   function recommendDesign(conceptText, traps, ctx) {
     ctx = ctx || {};
+    var purpose = purposeInfo(ctx.purpose);
+    var purposeKey = purpose.key;
     var text = String(conceptText == null ? '' : conceptText);
     var len = text.trim().length;
     var ti = trapInfo(traps, text);
@@ -374,10 +424,13 @@
 
     if (!len) {
       scores.goodnote = 1;
+      var emptyReason = '개념을 입력하면 글 특징에 맞춰 추천해 드려요';
       return {
         design: 'goodnote', name: DESIGN_NAMES.goodnote, index: 1, circled: DESIGN_CIRCLED[0],
-        reason: '개념을 입력하면 글 특징에 맞춰 추천해 드려요',
-        second: null, scores: scores, empty: true, length: 0, partCount: 0, trapCount: 0, keywords: [], signals: signals
+        reason: emptyReason,
+        second: null, scores: scores, baseScores: scores, purpose: purposeKey, purposeLabel: purpose.label,
+        top3: [{ rank: 1, design: 'goodnote', name: DESIGN_NAMES.goodnote, index: 1, circled: DESIGN_CIRCLED[0], score: 1, base: 1, bonus: 0, reason: emptyReason, purposeTag: '' }],
+        empty: true, length: 0, partCount: 0, trapCount: 0, keywords: [], signals: signals
       };
     }
 
@@ -468,18 +521,25 @@
     if (len < 100) gn += 1;
     scores.goodnote = gn;
 
-    /* 1위(동점이면 DESIGN_TIE_PRIORITY 순서), 2위 참고 */
-    var best = DESIGN_TIE_PRIORITY[0], bestScore = -1;
-    for (var i = 0; i < DESIGN_TIE_PRIORITY.length; i++) {
-      var k = DESIGN_TIE_PRIORITY[i];
-      if (scores[k] > bestScore) { best = k; bestScore = scores[k]; }
+    /* 글 분석 점수 + 공부 목적 보너스 = 최종 점수 (auto는 보너스 0 → 기존과 동일) */
+    var baseScores = {};
+    var total = {};
+    var bonus = {};
+    var pw = purpose.weights || {};
+    for (var bi = 0; bi < DESIGN_ORDER.length; bi++) {
+      var bk = DESIGN_ORDER[bi];
+      baseScores[bk] = scores[bk];
+      bonus[bk] = pw[bk] || 0;
+      total[bk] = scores[bk] + bonus[bk];
     }
-    var secondKey = '', secondScore = -1;
-    for (var j = 0; j < DESIGN_TIE_PRIORITY.length; j++) {
-      var k2 = DESIGN_TIE_PRIORITY[j];
-      if (k2 === best) continue;
-      if (scores[k2] > secondScore) { secondKey = k2; secondScore = scores[k2]; }
-    }
+    /* 정렬: 최종 점수 ↓ → 목적 보너스 ↓ → DESIGN_TIE_PRIORITY 순 (auto는 보너스가 0이라 기존 동점 규칙 그대로) */
+    var order = DESIGN_ORDER.slice().sort(function (a, b) {
+      if (total[b] !== total[a]) return total[b] - total[a];
+      if (bonus[b] !== bonus[a]) return bonus[b] - bonus[a];
+      return DESIGN_TIE_PRIORITY.indexOf(a) - DESIGN_TIE_PRIORITY.indexOf(b);
+    });
+    var best = order[0], secondKey = order[1];
+    var secondScore = total[secondKey];
 
     var procSample = distinctMatches(PROC_ARROW_RE, text, 1)
       .concat(distinctMatches(PROC_STRONG_RE, text, 2), distinctMatches(PROC_WEAK_RE, text, 1))
@@ -507,18 +567,40 @@
       ? '짧은 필기 ' + len.toLocaleString() + '자 — 부담 없이 자유롭게 정리하는 굿노트 모눈종이가 잘 맞아요'
       : len.toLocaleString() + '자 개념 — 뚜렷한 절차·비교·함정 신호가 적어 자유로운 굿노트 모눈종이가 잘 맞아요';
 
+    /* 순위별 이유 1줄 — 목적 가중이 붙은 디자인은 목적을 앞세워 설명하고, 근거가 약한 2·3위는 솔직하게 적는다 */
+    function reasonFor(key, rank) {
+      var b = bonus[key], base = baseScores[key];
+      if (purposeKey !== 'auto' && b > 0) {
+        var pr = (DESIGN_PURPOSE_REASONS[purposeKey] && DESIGN_PURPOSE_REASONS[purposeKey][key]) || reasons[key];
+        return purpose.label + ' 목적 +' + b + ' · ' + pr;
+      }
+      if (rank === 1 || base >= 3) return reasons[key];
+      if (base <= 0) return DESIGN_NAMES[key] + ' 쪽을 밀어 주는 글 특징 신호가 거의 없어요 (글 분석 0점)';
+      return DESIGN_NAMES[key] + ' 글 특징 보조 신호만 약하게 있어요 (글 분석 ' + base + '점)';
+    }
+    var top3 = order.slice(0, 3).map(function (key, idx) {
+      var dIdx = DESIGN_ORDER.indexOf(key);
+      return {
+        rank: idx + 1, design: key, name: DESIGN_NAMES[key], index: dIdx + 1, circled: DESIGN_CIRCLED[dIdx],
+        score: total[key], base: baseScores[key], bonus: bonus[key],
+        reason: reasonFor(key, idx + 1),
+        purposeTag: bonus[key] > 0 ? ('+' + bonus[key] + ' ' + purpose.label) : ''
+      };
+    });
+
     var bestIdx = DESIGN_ORDER.indexOf(best);
     var second = null;
     if (secondKey && secondScore >= 3) {
       var sIdx = DESIGN_ORDER.indexOf(secondKey);
       second = {
         design: secondKey, name: DESIGN_NAMES[secondKey], index: sIdx + 1,
-        circled: DESIGN_CIRCLED[sIdx], score: secondScore, reason: reasons[secondKey]
+        circled: DESIGN_CIRCLED[sIdx], score: secondScore, reason: reasonFor(secondKey, 2)
       };
     }
     return {
       design: best, name: DESIGN_NAMES[best], index: bestIdx + 1, circled: DESIGN_CIRCLED[bestIdx],
-      reason: reasons[best], second: second, scores: scores, empty: false,
+      reason: top3[0].reason, second: second, top3: top3,
+      scores: total, baseScores: baseScores, purpose: purposeKey, purposeLabel: purpose.label, empty: false,
       length: len, partCount: partCount, trapCount: trapCount, keywords: kws.slice(), signals: signals
     };
   }
@@ -618,6 +700,8 @@
     LONG_CHARS: LONG_CHARS, HEAVY_TRAPS: HEAVY_TRAPS,
     ONESHOT_DESIGN_TAGS: ONESHOT_DESIGN_TAGS,
     DESIGN_ORDER: DESIGN_ORDER, DESIGN_NAMES: DESIGN_NAMES, DESIGN_CIRCLED: DESIGN_CIRCLED,
+    DESIGN_PURPOSES: DESIGN_PURPOSES, DESIGN_PURPOSE_REASONS: DESIGN_PURPOSE_REASONS,
+    purposeInfo: purposeInfo, normalizePurpose: normalizePurpose, purposeLabel: purposeLabel,
     recommendAI: recommendAI, recommendCombo: recommendCombo, recommendDesign: recommendDesign,
     structureStats: structureStats, engLetterRatio: engLetterRatio,
     aiTargetUrl: aiTargetUrl, aiLabel: aiLabel, normAi: normAi,

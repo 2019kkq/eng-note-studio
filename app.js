@@ -36,7 +36,7 @@
     mode: 'copy', /* 복붙 AI 전용 — 고정값 (예전 localStorage에 \'auto\'가 있어도 loadPrefs에서 강제로 copy로 바꾼다) */
     step: 1, maxStep: 1,
     unit: '', grade: '고1~3 전체', conceptText: '',
-    design: 'goodnote', sample: false,
+    design: 'goodnote', designPurpose: 'auto', sample: false,
     review1: null, decisions: {}, note: null, review2: null,
     loading: null, copyTab: 'one', zoom: 'fit',
     confirmCopy: null, inspectOpen: {}, promptOpen: {},
@@ -55,7 +55,7 @@
   function lsGet(k) { try { return window.localStorage.getItem(k); } catch (e) { return null; } }
   function lsSet(k, v) { try { window.localStorage.setItem(k, v); return true; } catch (e) { return false; } }
 
-  function savePrefs() { lsSet(LS_PREFS, JSON.stringify({ design: state.design, grade: state.grade })); lsSet(LS_MODE, state.mode); }
+  function savePrefs() { lsSet(LS_PREFS, JSON.stringify({ design: state.design, grade: state.grade, designPurpose: state.designPurpose })); lsSet(LS_MODE, state.mode); }
   function loadPrefs() {
     /* 복붙 AI 전용 개편: 예전에 localStorage에 mode='auto'가 저장돼 있어도 항상 'copy'로 강제 전환한다. */
     state.mode = 'copy';
@@ -64,6 +64,7 @@
       var p = JSON.parse(lsGet(LS_PREFS) || '{}');
       if (p && isDesign(p.design)) state.design = p.design;
       if (p && p.grade) state.grade = normGrade(p.grade, state.grade);
+      if (p && p.designPurpose) state.designPurpose = (AI && AI.normalizePurpose) ? AI.normalizePurpose(p.designPurpose) : 'auto';
     } catch (e) {}
     try {
       var lib = JSON.parse(lsGet(LS_LIB) || '[]');
@@ -859,18 +860,39 @@
         (g.long ? '<span class="ac-badge long">✂️ 긴 글 ' + r.length.toLocaleString() + '자' + (sp.split ? ' → ' + sp.count + '파트 분할' : ' — 파트별 진행') + '</span>' : '') +
       '</div>' +
       '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>' +
-      (dr ? '<div class="ac-design" data-design="' + esc(dr.design) + '" title="' + esc(dr.reason) + '">' +
-        '<span class="acd-line">🎨 추천 디자인: <b>' + esc(dr.circled + ' ' + dr.name) + '</b></span>' +
-        '<span class="acd-reason">' + esc(dr.reason) + '</span>' +
-        '<button type="button" class="acd-go" data-reco-open="2">2단계에서 보기 →</button>' +
-      '</div>' : '');
+      (dr ? (function () {
+        var pKey = dr.purpose || 'auto';
+        var line = pKey === 'auto'
+          ? '🎨 추천 디자인: <b>' + esc(dr.circled + ' ' + dr.name) + '</b>'
+          : '🎨 ' + esc(dr.purposeLabel || pKey) + ' 기준 · 1위 <b>' + esc(dr.circled + ' ' + dr.name) + '</b>';
+        return '<div class="ac-design" data-design="' + esc(dr.design) + '" data-purpose="' + esc(pKey) + '" title="' + esc(dr.reason) + '">' +
+          '<span class="acd-line">' + line + '</span>' +
+          '<span class="acd-reason">' + esc(dr.reason) + '</span>' +
+          '<button type="button" class="acd-go" data-reco-open="2">2단계에서 TOP 3 보기 →</button>' +
+        '</div>';
+      })() : '');
   }
 
   /* ---------- 입력 글 특징 → 8종 디자인 자동 추천 (순수 JS · ai_reco.js) ---------- */
+  function designPurposeNow() {
+    if (AI && typeof AI.normalizePurpose === 'function') return AI.normalizePurpose(state.designPurpose);
+    return state.designPurpose || 'auto';
+  }
   function designRecoNow() {
     if (!AI || typeof AI.recommendDesign !== 'function') return null;
     var sp = conceptSplit();
-    return AI.recommendDesign(String(state.conceptText || ''), state.trapFindings, { parts: sp.split ? sp.count : null });
+    return AI.recommendDesign(String(state.conceptText || ''), state.trapFindings, { parts: sp.split ? sp.count : null, purpose: designPurposeNow() });
+  }
+  function setDesignPurpose(p) {
+    var k = (AI && AI.normalizePurpose) ? AI.normalizePurpose(p) : 'auto';
+    if (designPurposeNow() === k) return;
+    state.designPurpose = k; savePrefs();
+    if (state.step === 2) renderStep2(); else if (state.step === 1) renderAiCombo();
+    if (state.step === 2) {
+      var el = $('#designReco'); if (el && el.scrollIntoView) { try { el.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    }
+    var lb = (AI && AI.purposeLabel) ? AI.purposeLabel(k) : k;
+    toast(k === 'auto' ? '📚 공부 목적: 자동(글 분석) — 글 특징만으로 추천해요' : ('📚 공부 목적: ' + lb + ' — TOP 3를 다시 골랐어요'));
   }
   function selectDesignReco(d) {
     if (!isDesign(d)) return;
@@ -960,34 +982,75 @@
       } else { smn.hidden = true; smn.innerHTML = ''; }
     }
     var rec = designRecoNow();
+    var rankOf = {};
+    if (rec && !rec.empty && rec.top3) rec.top3.forEach(function (t) { rankOf[t.design] = t.rank; });
     $$('#designGrid .design-card').forEach(function (c) {
-      var on = c.dataset.design === state.design;
-      var isReco = !!(rec && c.dataset.design === rec.design);
+      var d = c.dataset.design;
+      var on = d === state.design;
+      var rk = rankOf[d] || 0;
       c.classList.toggle('on', on); c.setAttribute('aria-pressed', String(on));
-      c.classList.toggle('reco', isReco);
+      c.classList.toggle('reco', rk === 1);
+      c.classList.toggle('reco2', rk === 2);
+      c.classList.toggle('reco3', rk === 3);
       var badge = c.querySelector('.dr-badge');
-      if (badge) badge.hidden = !isReco;
+      if (badge) {
+        badge.hidden = !rk;
+        badge.className = 'dr-badge' + (rk ? ' rb' + rk : '');
+        badge.textContent = rk === 1 ? '추천 1위' : (rk ? rk + '위' : '');
+      }
     });
     renderDesignReco(rec);
+  }
+  function designPurposeChipsHtml(cur) {
+    if (!AI || !Array.isArray(AI.DESIGN_PURPOSES)) return '';
+    return AI.DESIGN_PURPOSES.map(function (p) {
+      var on = p.key === cur;
+      return '<button type="button" class="dr-chip' + (on ? ' on' : '') + '" role="radio" data-purpose-pick="' + esc(p.key) + '" aria-checked="' + (on ? 'true' : 'false') + '">' + esc(p.label) + '</button>';
+    }).join('');
   }
   function renderDesignReco(rec) {
     var el = $('#designReco'); if (!el) return;
     if (!rec) { el.hidden = true; el.innerHTML = ''; return; }
+    var purpose = rec.purpose || designPurposeNow();
+    var plabel = rec.purposeLabel || ((AI && AI.purposeLabel) ? AI.purposeLabel(purpose) : '자동(글 분석)');
     el.hidden = false;
     el.dataset.reco = rec.design;
-    var picked = state.design === rec.design;
+    el.dataset.purpose = purpose;
+    var chips = '<div class="dr-purpose" role="radiogroup" aria-label="공부 목적 선택 — 누르면 TOP 3가 바로 바뀌어요">' +
+      '<span class="dr-purpose-lbl">📚 공부 목적</span>' + designPurposeChipsHtml(purpose) + '</div>';
+    if (rec.empty) {
+      el.innerHTML = '<div class="dr-top"><span class="dr-kicker">🎨 이 개념에 어울리는 디자인 TOP 3</span></div>' + chips +
+        '<p class="dr-empty">' + esc(rec.reason) + '</p>';
+      return;
+    }
+    var rows = (rec.top3 || []).map(function (t) {
+      var picked = state.design === t.design;
+      return '<li class="dr-row rank-' + t.rank + (picked ? ' picked' : '') + '" data-design="' + esc(t.design) + '" data-rank="' + t.rank + '">' +
+        '<div class="dr-row-main">' +
+          '<div class="dr-row-head">' +
+            '<span class="dr-rank">' + t.rank + '위</span>' +
+            '<span class="dr-num">' + esc(t.circled) + '</span>' +
+            '<strong class="dr-name">' + esc(t.name) + '</strong>' +
+            (t.purposeTag ? '<span class="dr-tagp">' + esc(t.purposeTag) + '</span>' : '') +
+            (picked ? '<span class="dr-picked">✓ 선택됨</span>' : '') +
+            '<span class="dr-score" title="글 분석 ' + t.base + ' + 목적 가중 ' + t.bonus + ' = ' + t.score + '">점수 ' + t.score + '</span>' +
+          '</div>' +
+          '<p class="dr-reason">' + esc(t.reason) + '</p>' +
+        '</div>' +
+        '<div class="dr-row-actions">' +
+          (picked
+            ? '<button type="button" class="btn soft small dr-select on" data-dr-select="' + esc(t.design) + '" aria-pressed="true" disabled>✓ 선택됨</button>'
+            : '<button type="button" class="btn primary small dr-select" data-dr-select="' + esc(t.design) + '">선택</button>') +
+          '<button type="button" class="btn soft small dr-zoom" data-dr-zoom="' + esc(t.design) + '">🔍 크게 보기</button>' +
+        '</div></li>';
+    }).join('');
     el.innerHTML =
-      '<div class="dr-main">' +
-        '<div class="dr-head"><span class="dr-kicker">🎨 이 개념에 어울리는 디자인 추천</span>' +
-          (picked ? '<span class="dr-picked">✓ 지금 선택된 디자인</span>' : '') + '</div>' +
-        '<div class="dr-pick"><span class="dr-pick-txt"><span class="dr-num">' + esc(rec.circled) + '</span> <strong class="dr-name">' + esc(rec.name) + '</strong></span>' +
-          (rec.second ? '<span class="dr-sec">2위 ' + esc(rec.second.circled + ' ' + rec.second.name) + '</span>' : '') + '</div>' +
-        '<p class="dr-reason">' + esc(rec.reason) + '</p>' +
+      '<div class="dr-top">' +
+        '<span class="dr-kicker">🎨 이 개념에 어울리는 디자인 TOP 3</span>' +
+        '<span class="dr-mode">' + (purpose === 'auto' ? '자동(글 분석) 기준' : esc(plabel) + ' 기준') + '</span>' +
       '</div>' +
-      '<div class="dr-actions">' +
-        '<button type="button" class="btn primary small dr-select" data-dr-select="' + esc(rec.design) + '">✓ 이 디자인 선택</button>' +
-        '<button type="button" class="btn soft small dr-zoom" data-dr-zoom="' + esc(rec.design) + '">🔍 크게 보기</button>' +
-      '</div>';
+      chips +
+      '<ol class="dr-top3" aria-label="추천 디자인 TOP 3">' + rows + '</ol>';
   }
   function renderThumbs() {
     $$('.thumb-inner').forEach(function (el) {
@@ -2861,6 +2924,8 @@
       }
       var drBtn = e.target.closest('[data-dr-select]');
       if (drBtn) { selectDesignReco(drBtn.dataset.drSelect); return; }
+      var pBtn = e.target.closest('[data-purpose-pick]');
+      if (pBtn) { setDesignPurpose(pBtn.dataset.purposePick); return; }
       var dzBtn = e.target.closest('[data-dr-zoom]');
       if (dzBtn) { openDesignPreview(dzBtn.dataset.drZoom); return; }
       var ppBtn = e.target.closest('[data-copy-part]');
@@ -2958,6 +3023,7 @@
       trapHintsAll: trapHintsAll, trapHintsFor: trapHintsFor,
       commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
       designRecoNow: designRecoNow, renderDesignReco: renderDesignReco, selectDesignReco: selectDesignReco,
+      setDesignPurpose: setDesignPurpose, designPurposeNow: designPurposeNow,
       recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
       toggleEditMode: toggleEditMode, finishEditMode: finishEditMode, undoLastEdit: undoLastEdit, toggleExamMode: toggleExamMode,
       getAtPath: getAtPath, setAtPath: setAtPath, readEditableText: readEditableText, pathTokens: pathTokens,
