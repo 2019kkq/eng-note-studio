@@ -40,202 +40,226 @@
     return t;
   }
 
+  function ep(p) { return p ? ' data-ep="' + escHtml(p) + '"' : ''; }
   function tone(t) { return TONES.indexOf(t) >= 0 ? t : 'sky'; }
-  function badge(b) { return b ? '<span class="bdg" data-badge="' + escHtml(b) + '">' + escHtml(b) + '</span>' : ''; }
+  function badge(b) { return b ? '<span class="bdg" data-ne="1" data-badge="' + escHtml(b) + '">' + escHtml(b) + '</span>' : ''; }
 
   /* ---------------- 블록 렌더러 ---------------- */
-  function blockHead(b) {
+  function blockHead(b, p) {
     if (!b.title && !b.tag) return '';
     return '<div class="blk-head">' +
-      (b.title ? '<h3 class="blk-title">' + fmtText(b.title) + badge(b.badge) + '</h3>' : (b.badge ? '<span class="blk-title">' + badge(b.badge) + '</span>' : '')) +
-      (b.tag ? '<span class="blk-tag">' + escHtml(b.tag) + '</span>' : '') +
+      (b.title ? '<h3 class="blk-title"' + ep(p && p + '.title') + '>' + fmtText(b.title) + badge(b.badge) + '</h3>' : (b.badge ? '<span class="blk-title">' + badge(b.badge) + '</span>' : '')) +
+      (b.tag ? '<span class="blk-tag"' + ep(p && p + '.tag') + '>' + escHtml(b.tag) + '</span>' : '') +
       '</div>';
   }
 
-  function foot(b) {
-    return b.foot ? '<div class="blk-foot">' + fmtText(b.foot) + '</div>' : '';
+  function foot(b, p) {
+    return b.foot ? '<div class="blk-foot"' + ep(p && p + '.foot') + '>' + fmtText(b.foot) + '</div>' : '';
   }
 
-  function cardHtml(c) {
+  function cardHtml(c, cp) {
     var t = tone(c.tone || 'plain');
+    cp = cp || '';
     var only = !!(c.head && !c.title && !(c.lines || []).length && !c.sub && !c.ex && !(c.small || []).length && !c.warn);
     return '<div class="mini-card tone-' + t + (only ? ' mc-only' : '') + '">' +
       '<span class="mc-bar"></span>' +
-      (c.title ? '<div class="mc-head"><span class="mc-title">' + fmtText(c.title) + '</span>' + badge(c.badge) + '</div>' : '') +
-      (c.head ? '<div class="mc-big">' + fmtText(c.head) + (c.title ? '' : badge(c.badge)) + '</div>' : '') +
-      (c.lines || []).map(function (l) { return '<div class="mc-line">' + fmtText(l) + '</div>'; }).join('') +
-      (c.sub ? '<div class="mc-sub">' + fmtText(c.sub) + '</div>' : '') +
-      (c.small || []).map(function (l) { return '<div class="mc-small">' + fmtText(l) + '</div>'; }).join('') +
-      (c.ex ? '<div class="mc-ex">' + fmtText(c.ex) + '</div>' : '') +
-      (c.warn ? '<div class="mc-warn">' + fmtText(c.warn) + '</div>' : '') +
+      (c.title ? '<div class="mc-head"><span class="mc-title"' + ep(cp + '.title') + '>' + fmtText(c.title) + '</span>' + badge(c.badge) + '</div>' : '') +
+      (c.head ? '<div class="mc-big"' + ep(cp + '.head') + '>' + fmtText(c.head) + (c.title ? '' : badge(c.badge)) + '</div>' : '') +
+      (c.lines || []).map(function (l, i) { return '<div class="mc-line"' + ep(cp + '.lines[' + i + ']') + '>' + fmtText(l) + '</div>'; }).join('') +
+      (c.sub ? '<div class="mc-sub"' + ep(cp + '.sub') + '>' + fmtText(c.sub) + '</div>' : '') +
+      (c.small || []).map(function (l, i) { return '<div class="mc-small"' + ep(cp + '.small[' + i + ']') + '>' + fmtText(l) + '</div>'; }).join('') +
+      (c.ex ? '<div class="mc-ex"' + ep(cp + '.ex') + '>' + fmtText(c.ex) + '</div>' : '') +
+      (c.warn ? '<div class="mc-warn"' + ep(cp + '.warn') + '>' + fmtText(c.warn) + '</div>' : '') +
       '</div>';
   }
 
-  function renderBlock(b) {
+  function renderBlock(b, p, opts) {
     if (!b || typeof b !== 'object') return '';
     var t = tone(b.tone);
+    p = p || '';
+    opts = opts || {};
+    var exam = !!opts.exam;
     switch (b.type) {
       case 'formula':
-        return '<section class="blk blk-formula tone-' + t + '">' + blockHead(b) +
-          '<div class="formula-box"><div class="formula-main">' + fmtText(b.formula || '') + '</div>' +
-          (b.formulaNote ? '<div class="formula-note">' + fmtText(b.formulaNote) + '</div>' : '') + '</div>' + foot(b) + '</section>';
+        return '<section class="blk blk-formula tone-' + t + '">' + blockHead(b, p) +
+          '<div class="formula-box"><div class="formula-main"' + ep(p + '.formula') + '>' + fmtText(b.formula || '') + '</div>' +
+          (b.formulaNote ? '<div class="formula-note"' + ep(p + '.formulaNote') + '>' + fmtText(b.formulaNote) + '</div>' : '') + '</div>' + foot(b, p) + '</section>';
 
       case 'bullets': {
         /* 제목·태그 없는 서술형 bullets에 배지 항목이 섞여 있으면 blk-notitle — 치트시트에서 배지 없는 중복 서술만 숨기는 데 쓴다 */
         var blItems = b.items || [];
         var blNotitle = !b.title && !b.tag && !b.badge && blItems.some(function (it) { return it && it.badge; });
-        return '<section class="blk blk-bullets tone-' + t + (blNotitle ? ' blk-notitle' : '') + '">' + blockHead(b) +
-          '<ul class="bl-list">' + blItems.map(function (it) {
-            return '<li' + (it.badge ? ' class="li-bdg"' : '') + '>' + badge(it.badge) + '<span class="bl-txt">' + fmtText(it.text || '') + '</span>' +
-              (it.sub ? '<div class="bl-sub">' + fmtText(it.sub) + '</div>' : '') + '</li>';
-          }).join('') + '</ul>' + foot(b) + '</section>';
+        return '<section class="blk blk-bullets tone-' + t + (blNotitle ? ' blk-notitle' : '') + '">' + blockHead(b, p) +
+          '<ul class="bl-list">' + blItems.map(function (it, i) {
+            var ip = p + '.items[' + i + ']';
+            return '<li' + (it.badge ? ' class="li-bdg"' : '') + '>' + badge(it.badge) + '<span class="bl-txt"' + ep(ip + '.text') + '>' + fmtText(it.text || '') + '</span>' +
+              (it.sub ? '<div class="bl-sub"' + ep(ip + '.sub') + '>' + fmtText(it.sub) + '</div>' : '') + '</li>';
+          }).join('') + '</ul>' + foot(b, p) + '</section>';
       }
 
       case 'cards': {
         var cols = Math.min(3, Math.max(2, parseInt(b.cols, 10) || 2));
-        return '<section class="blk blk-cards tone-' + t + '">' + blockHead(b) +
+        return '<section class="blk blk-cards tone-' + t + '">' + blockHead(b, p) +
           '<div class="card-grid cols-' + cols + (b.arrow ? ' has-arrow' : '') + '">' +
-          (b.cards || []).map(cardHtml).join('') + '</div>' + foot(b) + '</section>';
+          (b.cards || []).map(function (c, i) { return cardHtml(c, p + '.cards[' + i + ']'); }).join('') + '</div>' + foot(b, p) + '</section>';
       }
 
       case 'table':
-        return '<section class="blk blk-table tone-' + t + '">' + blockHead(b) +
+        return '<section class="blk blk-table tone-' + t + '">' + blockHead(b, p) +
           '<div class="tbl-wrap"><table class="ntbl"><thead><tr>' +
-          (b.headers || []).map(function (h) { return '<th>' + fmtText(h) + '</th>'; }).join('') +
+          (b.headers || []).map(function (h, k) { return '<th' + ep(p + '.headers[' + k + ']') + '>' + fmtText(h) + '</th>'; }).join('') +
           '</tr></thead><tbody>' +
-          (b.rows || []).map(function (r) {
-            return '<tr>' + (r || []).map(function (c, i) { return '<td class="td-c' + i + '">' + fmtText(c) + '</td>'; }).join('') + '</tr>';
-          }).join('') + '</tbody></table></div>' + foot(b) + '</section>';
+          (b.rows || []).map(function (r, ri) {
+            return '<tr>' + (r || []).map(function (c, i) { return '<td class="td-c' + i + '"' + ep(p + '.rows[' + ri + '][' + i + ']') + '>' + fmtText(c) + '</td>'; }).join('') + '</tr>';
+          }).join('') + '</tbody></table></div>' + foot(b, p) + '</section>';
 
       case 'flow':
-        return '<section class="blk blk-flow tone-' + t + '">' + blockHead(b) +
-          (b.lead ? '<p class="blk-lead">' + fmtText(b.lead) + '</p>' : '') +
+        return '<section class="blk blk-flow tone-' + t + '">' + blockHead(b, p) +
+          (b.lead ? '<p class="blk-lead"' + ep(p + '.lead') + '>' + fmtText(b.lead) + '</p>' : '') +
           '<div class="flow-row">' + (b.steps || []).map(function (s, i) {
             return (i ? '<span class="flow-arrow">→</span>' : '') +
-              '<span class="flow-pill tone-' + ['sky', 'mint', 'lavender', 'amber', 'rose'][i % 5] + '">' + fmtText(s) + '</span>';
-          }).join('') + '</div>' + foot(b) + '</section>';
+              '<span class="flow-pill tone-' + ['sky', 'mint', 'lavender', 'amber', 'rose'][i % 5] + '"' + ep(p + '.steps[' + i + ']') + '>' + fmtText(s) + '</span>';
+          }).join('') + '</div>' + foot(b, p) + '</section>';
 
       case 'transform':
-        return '<section class="blk blk-transform tone-' + t + '">' + blockHead(b) +
+        return '<section class="blk blk-transform tone-' + t + '">' + blockHead(b, p) +
           '<div class="tf-row">' +
-          '<div class="tf-box tf-from"><div class="tf-main">' + fmtText(b.from || '') + '</div>' +
-          (b.fromBadge ? '<span class="tf-pill">' + fmtText(b.fromBadge) + '</span>' : '') +
-          (b.fromNote ? '<div class="tf-note">' + fmtText(b.fromNote) + '</div>' : '') + '</div>' +
+          '<div class="tf-box tf-from"><div class="tf-main"' + ep(p + '.from') + '>' + fmtText(b.from || '') + '</div>' +
+          (b.fromBadge ? '<span class="tf-pill"' + ep(p + '.fromBadge') + '>' + fmtText(b.fromBadge) + '</span>' : '') +
+          (b.fromNote ? '<div class="tf-note"' + ep(p + '.fromNote') + '>' + fmtText(b.fromNote) + '</div>' : '') + '</div>' +
           '<div class="tf-arrow"><span>→</span></div>' +
-          '<div class="tf-box tf-to"><div class="tf-main">' + fmtText(b.to || '') + '</div>' +
-          (b.toBadge ? '<span class="tf-pill">' + fmtText(b.toBadge) + '</span>' : '') +
-          (b.toNote ? '<div class="tf-note">' + fmtText(b.toNote) + '</div>' : '') + '</div>' +
-          '</div>' + foot(b) + '</section>';
+          '<div class="tf-box tf-to"><div class="tf-main"' + ep(p + '.to') + '>' + fmtText(b.to || '') + '</div>' +
+          (b.toBadge ? '<span class="tf-pill"' + ep(p + '.toBadge') + '>' + fmtText(b.toBadge) + '</span>' : '') +
+          (b.toNote ? '<div class="tf-note"' + ep(p + '.toNote') + '>' + fmtText(b.toNote) + '</div>' : '') + '</div>' +
+          '</div>' + foot(b, p) + '</section>';
 
       case 'example':
-        return '<section class="blk blk-example tone-' + t + '">' + blockHead(b) +
-          '<div class="ex-list">' + (b.items || []).map(function (it) {
+        return '<section class="blk blk-example tone-' + t + '">' + blockHead(b, p) +
+          '<div class="ex-list">' + (b.items || []).map(function (it, i) {
+            var ip = p + '.items[' + i + ']';
             return '<div class="ex-box tone-' + tone(it.tone) + '">' +
-              '<div class="ex-main"><span class="ex-en">' + fmtText(it.en || '') + '</span>' +
-              (it.tag ? '<span class="ex-tag">' + fmtText(it.tag) + '</span>' : '') + '</div>' +
-              (it.sub ? '<div class="ex-sub">' + fmtText(it.sub) + '</div>' : '') + '</div>';
-          }).join('') + '</div>' + foot(b) + '</section>';
+              '<div class="ex-main"><span class="ex-en"' + ep(ip + '.en') + '>' + fmtText(it.en || '') + '</span>' +
+              (it.tag ? '<span class="ex-tag"' + ep(ip + '.tag') + '>' + fmtText(it.tag) + '</span>' : '') + '</div>' +
+              (it.sub ? '<div class="ex-sub"' + ep(ip + '.sub') + '>' + fmtText(it.sub) + '</div>' : '') + '</div>';
+          }).join('') + '</div>' + foot(b, p) + '</section>';
 
       case 'tree':
-        return '<section class="blk blk-tree tone-' + t + '">' + blockHead(b) +
-          '<div class="tree-q"><span class="tq-mark">Q</span>' + fmtText(b.question || '') + '</div>' +
-          '<div class="tree-branches">' + (b.branches || []).map(function (br) {
+        return '<section class="blk blk-tree tone-' + t + '">' + blockHead(b, p) +
+          '<div class="tree-q"' + ep(p + '.question') + '><span class="tq-mark" data-ne="1">Q</span>' + fmtText(b.question || '') + '</div>' +
+          '<div class="tree-branches">' + (b.branches || []).map(function (br, bi) {
+            var bp = p + '.branches[' + bi + ']';
             var isNo = String(br.label || '').trim().toUpperCase() === 'NO';
             return '<div class="tree-branch ' + (isNo ? 'branch-no' : 'branch-yes') + '">' +
-              '<div class="tb-top"><span class="tb-label">' + fmtText(br.label || '') + '</span><span class="tb-head">' + fmtText(br.head || '') + '</span></div>' +
-              (br.items || []).map(function (it) {
-                return '<div class="tb-item"><div class="tb-cond">' + fmtText(it.cond || '') + '</div><div class="tb-res">' + fmtText(it.result || '') + '</div>' +
-                  (it.ex ? '<div class="tb-ex">' + fmtText(it.ex) + '</div>' : '') + '</div>';
+              '<div class="tb-top"><span class="tb-label"' + ep(bp + '.label') + '>' + fmtText(br.label || '') + '</span><span class="tb-head"' + ep(bp + '.head') + '>' + fmtText(br.head || '') + '</span></div>' +
+              (br.items || []).map(function (it, k) {
+                var tp = bp + '.items[' + k + ']';
+                return '<div class="tb-item"><div class="tb-cond"' + ep(tp + '.cond') + '>' + fmtText(it.cond || '') + '</div><div class="tb-res"' + ep(tp + '.result') + '>' + fmtText(it.result || '') + '</div>' +
+                  (it.ex ? '<div class="tb-ex"' + ep(tp + '.ex') + '>' + fmtText(it.ex) + '</div>' : '') + '</div>';
               }).join('') + '</div>';
-          }).join('') + '</div>' + foot(b) + '</section>';
+          }).join('') + '</div>' + foot(b, p) + '</section>';
 
       case 'check':
         return '<section class="blk blk-check"><div class="check-box"><div class="check-label">스스로 확인</div><ol class="check-list">' +
           (b.items || []).map(function (it, i) {
-            return '<li><span class="ck-q"><span class="ck-num">' + (CIRC[i] || '·') + '</span>' + fmtText(it.q || '') + '</span>' +
-              '<span class="ck-arrow">→</span><span class="ck-a">' + fmtText(it.a || '') + '</span></li>';
+            var ip = p + '.items[' + i + ']';
+            return '<li><span class="ck-q"' + ep(ip + '.q') + '><span class="ck-num" data-ne="1">' + (CIRC[i] || '·') + '</span>' + fmtText(it.q || '') + '</span>' +
+              '<span class="ck-arrow">→</span>' +
+              (exam
+                ? '<span class="ck-a ck-a-blank" data-blank="1" aria-label="정답 가림"><span class="ck-write"></span></span>'
+                : '<span class="ck-a"' + ep(ip + '.a') + '>' + fmtText(it.a || '') + '</span>') + '</li>';
           }).join('') + '</ol></div></section>';
 
       case 'callout':
         return '<section class="blk blk-callout tone-' + t + '">' +
-          (b.label ? '<div class="co-label">' + fmtText(b.label) + '</div>' : '') +
-          '<div class="co-text">' + fmtText(b.text || '') + '</div></section>';
+          (b.label ? '<div class="co-label"' + ep(p + '.label') + '>' + fmtText(b.label) + '</div>' : '') +
+          '<div class="co-text"' + ep(p + '.text') + '>' + fmtText(b.text || '') + '</div></section>';
 
       default:
-        return '<section class="blk blk-callout tone-' + t + '"><div class="co-text">' + fmtText(b.text || b.title || '') + '</div></section>';
+        return '<section class="blk blk-callout tone-' + t + '"><div class="co-text"' + ep(p + '.text') + '>' + fmtText(b.text || b.title || '') + '</div></section>';
     }
   }
 
   /* ---------------- 표지 · 섹션 · 최종 점검 ---------------- */
   function corePointBox(m) {
     var goal = m.tagline || m.subtitle || m.unit || '이 단원의 핵심만 한눈에 정리';
-    return '<div class="cp-box"><span class="cp-label">CORE POINT</span><span class="cp-goal">' + fmtText(goal) + '</span></div>';
+    var gp = m.tagline ? 'meta.tagline' : (m.subtitle ? 'meta.subtitle' : (m.unit ? 'meta.unit' : ''));
+    return '<div class="cp-box"><span class="cp-label">CORE POINT</span><span class="cp-goal"' + ep(gp) + '>' + fmtText(goal) + '</span></div>';
   }
-  function renderCover(doc, design) {
+  function renderCover(doc, design, opts) {
     var m = doc.meta || {};
-    var fixes = (doc.corrections || []).filter(function (f) { return f && (f.label || f.sub); });
+    var fixes = [];
+    (doc.corrections || []).forEach(function (f, oi) { if (f && (f.label || f.sub)) fixes.push({ f: f, oi: oi }); });
     var sections = doc.sections || [];
     var chip = m.chip || [m.grade, sections.length ? sections.length + '파트' : ''].filter(Boolean).join(' · ');
     return '<header class="note-cover">' +
       (design === 'core_point' ? corePointBox(m) : '') +
-      '<div class="cov-top"><span class="cov-source">' + fmtText(m.source || '') + '</span>' +
+      '<div class="cov-top"><span class="cov-source"' + ep('meta.source') + '>' + fmtText(m.source || '') + '</span>' +
       (chip ? '<span class="cov-chip">' + fmtText(chip) + '</span>' : '') + '</div>' +
-      '<div class="cov-title-row"><h1 class="cov-title">' + fmtText(m.title || '학습 노트') + '</h1>' +
-      (m.subtitle ? '<span class="cov-sub">' + fmtText(m.subtitle) + '</span>' : '') + '</div>' +
-      (m.tagline ? '<p class="cov-tagline">' + fmtText(m.tagline) + '</p>' : '') +
+      '<div class="cov-title-row"><h1 class="cov-title"' + ep('meta.title') + '>' + fmtText(m.title || '학습 노트') + '</h1>' +
+      (m.subtitle ? '<span class="cov-sub"' + ep('meta.subtitle') + '>' + fmtText(m.subtitle) + '</span>' : '') + '</div>' +
+      (m.tagline ? '<p class="cov-tagline"' + ep('meta.tagline') + '>' + fmtText(m.tagline) + '</p>' : '') +
       '<div class="note-legend"><span class="lg-label">형광펜</span>' +
       '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
       '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
       (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
         '<ol class="cf-list' + (fixes.length === 6 ? ' cf-six' : '') + '">' +
-        fixes.map(function (f, i) {
-          return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
-            (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
+        fixes.map(function (x, i) {
+          var f = x.f, fp = 'corrections[' + x.oi + ']';
+          return '<li><span class="cf-num" data-ne="1">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label"' + ep(fp + '.label') + '>' + fmtText(f.label || '') + '</strong>' +
+            (f.sub ? '<span class="cf-sub"' + ep(fp + '.sub') + '>' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
         }).join('') + '</ol></div>' : '') +
       '</header>';
   }
 
-  function renderSection(sec, design) {
+  function renderSection(sec, sp, design, opts) {
     var acc = TONES.indexOf(sec.accent) >= 0 ? sec.accent : 'sky';
     return '<section class="note-section tone-' + acc + '">' +
-      '<div class="part-band"><span class="pb-badge">' + fmtText(sec.badge || 'PART') + '</span>' +
-      '<h2 class="pb-title">' + fmtText(sec.title || '') + '</h2>' +
-      (sec.titleEn ? '<span class="pb-en">' + escHtml(sec.titleEn) + '</span>' : '') + '</div>' +
-      (sec.blocks || []).map(renderBlock).join('') + '</section>';
+      '<div class="part-band"><span class="pb-badge"' + ep(sp + '.badge') + '>' + fmtText(sec.badge || 'PART') + '</span>' +
+      '<h2 class="pb-title"' + ep(sp + '.title') + '>' + fmtText(sec.title || '') + '</h2>' +
+      (sec.titleEn ? '<span class="pb-en"' + ep(sp + '.titleEn') + '>' + escHtml(sec.titleEn) + '</span>' : '') + '</div>' +
+      (sec.blocks || []).map(function (b, j) { return renderBlock(b, sp + '.blocks[' + j + ']', opts); }).join('') + '</section>';
   }
 
-  function renderFinal(f, design) {
+  function renderFinal(f, design, opts, fp) {
     if (!f || typeof f !== 'object') return '';
+    opts = opts || {};
+    var exam = !!opts.exam;
+    fp = fp || 'final';
     var ox = (f.ox || []).filter(function (o) { return o && o.statement; });
     var list = (f.checklist || []).filter(Boolean);
     var rows = (f.cheatRows || []).filter(function (r) { return r && (r.key || r.value); });
     var summaryTitles = { infographic: '한눈에 보기', sage_grammar: '핵심 한눈에', core_point: 'CORE POINT 정리', flowchart: '핵심 공식 총정리' };
     var out = '<section class="note-final tone-amber">' +
-      '<div class="part-band final-band"><span class="pb-badge">' + fmtText(f.badge || 'FINAL') + '</span>' +
-      '<h2 class="pb-title">' + fmtText(f.title || '시험 직전 10초 점검') + '</h2>' +
-      (f.titleEn ? '<span class="pb-en">' + escHtml(f.titleEn) + '</span>' : '') + '</div>';
+      '<div class="part-band final-band"><span class="pb-badge"' + ep(fp + '.badge') + '>' + fmtText(f.badge || 'FINAL') + '</span>' +
+      '<h2 class="pb-title"' + ep(fp + '.title') + '>' + fmtText(f.title || '시험 직전 10초 점검') + '</h2>' +
+      (f.titleEn ? '<span class="pb-en"' + ep(fp + '.titleEn') + '>' + escHtml(f.titleEn) + '</span>' : '') + '</div>';
     if (rows.length) {
-      out += '<div class="blk blk-table"><div class="blk-head"><h3 class="blk-title">' + fmtText(f.cheatTitle || summaryTitles[design] || '시험 직전 10초 치트시트') + '</h3></div>' +
-        '<div class="cheat-table">' + rows.map(function (r) {
-          return '<div class="ct-row"><div class="ct-key">' + fmtText(r.key || '') + '</div><div class="ct-val">' + fmtText(r.value || '') + '</div></div>';
+      out += '<div class="blk blk-table"><div class="blk-head"><h3 class="blk-title"' + ep(fp + '.cheatTitle') + '>' + fmtText(f.cheatTitle || summaryTitles[design] || '시험 직전 10초 치트시트') + '</h3></div>' +
+        '<div class="cheat-table">' + rows.map(function (r, i) {
+          return '<div class="ct-row"><div class="ct-key"' + ep(fp + '.cheatRows[' + i + '].key') + '>' + fmtText(r.key || '') + '</div><div class="ct-val"' + ep(fp + '.cheatRows[' + i + '].value') + '>' + fmtText(r.value || '') + '</div></div>';
         }).join('') + '</div></div>';
     }
     if (ox.length) {
-      out += '<div class="ox-box"><div class="ox-title">' + fmtText(f.oxTitle || ('빈출 함정 OX ' + ox.length + ' — 스스로 확인')) +
-        '<span class="ox-hint">맞으면 O · 틀리면 X</span></div><ol class="ox-list">' +
+      out += '<div class="ox-box"><div class="ox-title"' + ep(fp + '.oxTitle') + '>' + fmtText(f.oxTitle || ('빈출 함정 OX ' + ox.length + ' — 스스로 확인')) +
+        '<span class="ox-hint" data-ne="1">맞으면 O · 틀리면 X</span></div><ol class="ox-list">' +
         ox.map(function (o, i) {
           var ans = String(o.answer || '').trim().toUpperCase() === 'O' ? 'o' : 'x';
-          return '<li><span class="ox-check"></span><span class="ox-num">' + (i + 1) + '.</span>' +
-            '<span class="ox-main"><span class="ox-stmt">' + fmtText(o.statement) + '</span>' +
-            (o.explain ? '<span class="ox-ex">→ ' + fmtText(o.explain) + '</span>' : '') + '</span>' +
-            '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span></li>';
+          var op = fp + '.ox[' + i + ']';
+          return '<li><span class="ox-check"></span><span class="ox-num" data-ne="1">' + (i + 1) + '.</span>' +
+            '<span class="ox-main"><span class="ox-stmt"' + ep(op + '.statement') + '>' + fmtText(o.statement) + '</span>' +
+            (exam
+              ? '<span class="ox-ex ox-ex-blank" data-blank="1" aria-label="해설 가림"><span class="ox-write"></span></span>'
+              : (o.explain ? '<span class="ox-ex"' + ep(op + '.explain') + '>→ ' + fmtText(o.explain) + '</span>' : '')) + '</span>' +
+            (exam
+              ? '<span class="ox-ans ox-blank" data-blank="1" aria-label="정답 가림">[ O / X ]</span>'
+              : '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span>') + '</li>';
         }).join('') + '</ol></div>';
     }
     if (list.length) {
-      out += '<div class="fix-box"><div class="fix-title">' + fmtText(f.checklistTitle || ('핵심 수정 ' + list.length + '가지 체크리스트')) +
-        (f.checklistNote ? '<span class="fix-note">' + fmtText(f.checklistNote) + '</span>' : '') + '</div>' +
-        '<ul class="fix-list">' + list.map(function (c) {
-          return '<li><span class="fx-check"></span><span>' + fmtText(c) + '</span></li>';
+      out += '<div class="fix-box"><div class="fix-title"' + ep(fp + '.checklistTitle') + '>' + fmtText(f.checklistTitle || ('핵심 수정 ' + list.length + '가지 체크리스트')) +
+        (f.checklistNote ? '<span class="fix-note" data-ne="1">' + fmtText(f.checklistNote) + '</span>' : '') + '</div>' +
+        '<ul class="fix-list">' + list.map(function (c, i) {
+          return '<li><span class="fx-check"></span><span' + ep(fp + '.checklist[' + i + ']') + '>' + fmtText(c) + '</span></li>';
         }).join('') + '</ul></div>';
     }
     return out + '</section>';
@@ -256,21 +280,22 @@
   function cnNo(n) { return n < 10 ? '0' + n : String(n); }
 
   /* 왼쪽 큐(Cue) 열 — badge·tag·핵심 title·formula 요지 (오른쪽을 가리고 떠올리는 복습용) */
-  function cornellCue(b, idx) {
+  function cornellCue(b, idx, cp) {
     var title = b.title || (b.type === 'callout' ? b.label : '') || '';
+    var titlePath = b.title ? (cp + '.title') : (b.type === 'callout' && b.label ? (cp + '.label') : '');
     var typeLabel = CORNELL_TYPE_LABEL[b.type] || '개념';
     var out = '';
-    if (title) out += '<div class="cn-cue-title">' + fmtText(title) + badge(b.badge) + '</div>';
+    if (title) out += '<div class="cn-cue-title"' + ep(titlePath) + '>' + fmtText(title) + badge(b.badge) + '</div>';
     else out += '<div class="cn-cue-title cn-cue-typeonly">' + typeLabel + badge(b.badge) + '</div>';
-    if (b.tag) out += '<div class="cn-cue-tag">' + escHtml(b.tag) + '</div>';
+    if (b.tag) out += '<div class="cn-cue-tag"' + ep(cp + '.tag') + '>' + escHtml(b.tag) + '</div>';
     if (b.type === 'formula') out += '<div class="cn-cue-hint">공식 떠올려 보기</div>';
-    else if (b.type === 'tree' && b.question) out += '<div class="cn-cue-q">Q. ' + fmtText(b.question) + '</div>';
+    else if (b.type === 'tree' && b.question) out += '<div class="cn-cue-q">Q. <span' + ep(cp + '.question') + '>' + fmtText(b.question) + '</span></div>';
     else if (b.type === 'check' && (b.items || []).length) out += '<div class="cn-cue-sub">문답 ' + (b.items || []).length + '개 · 오른쪽을 가리고 답해 보세요</div>';
     return out;
   }
 
   /* 한 블록 = 큐 열 + 필기 열. 본문은 renderBlock을 그대로 재사용하되 제목·태그·배지는 큐로 옮긴다. */
-  function renderCornellBlock(b, idx) {
+  function renderCornellBlock(b, idx, cp, opts) {
     if (!b || typeof b !== 'object') return '';
     var t = tone(b.tone);
     var copy = {};
@@ -278,13 +303,14 @@
     copy.title = ''; copy.tag = ''; copy.badge = '';
     if (b.type === 'callout') copy.label = '';
     return '<div class="cn-row cn-' + escHtml(b.type || 'note') + ' tone-' + t + '">' +
-      '<aside class="cn-cue">' + cornellCue(b, idx) + '</aside>' +
-      '<div class="cn-note cn-body">' + renderBlock(copy) + '</div></div>';
+      '<aside class="cn-cue">' + cornellCue(b, idx, cp) + '</aside>' +
+      '<div class="cn-note cn-body">' + renderBlock(copy, cp, opts) + '</div></div>';
   }
 
-  function renderCornellCover(doc) {
+  function renderCornellCover(doc, opts) {
     var m = doc.meta || {};
-    var fixes = (doc.corrections || []).filter(function (f) { return f && (f.label || f.sub); });
+    var fixes = [];
+    (doc.corrections || []).forEach(function (f, oi) { if (f && (f.label || f.sub)) fixes.push({ f: f, oi: oi }); });
     var sections = doc.sections || [];
     var subject = m.subject || m.title || '학습 노트';
     var title = m.title || subject;
@@ -297,14 +323,14 @@
             '<span class="cn-chip cn-chip-subject"><b>SUBJECT</b>' + fmtText(subject) + (subtitle ? ' · ' + fmtText(subtitle) : '') + '</span>' +
             (m.unit ? '<span class="cn-chip cn-chip-unit"><b>UNIT</b>' + fmtText(m.unit) + '</span>' : '') +
           '</div>' +
-          '<div class="cn-title-row"><h1 class="cov-title">' + fmtText(title) + '</h1>' +
-            (subtitle ? '<span class="cov-sub">' + fmtText(subtitle) + '</span>' : '') + '</div>' +
+          '<div class="cn-title-row"><h1 class="cov-title"' + ep('meta.title') + '>' + fmtText(title) + '</h1>' +
+            (subtitle ? '<span class="cov-sub"' + ep('meta.subtitle') + '>' + fmtText(subtitle) + '</span>' : '') + '</div>' +
           '<div class="cn-head-sub">' +
             (chip ? '<span class="cn-grade">' + fmtText(chip) + '</span>' : '') +
             '<span class="cn-date">DATE<i></i></span>' +
-            (m.source ? '<span class="cn-source">' + fmtText(m.source) + '</span>' : '') +
+            (m.source ? '<span class="cn-source"' + ep('meta.source') + '>' + fmtText(m.source) + '</span>' : '') +
           '</div>' +
-          (m.tagline ? '<p class="cn-tagline">' + fmtText(m.tagline) + '</p>' : '') +
+          (m.tagline ? '<p class="cn-tagline"' + ep('meta.tagline') + '>' + fmtText(m.tagline) + '</p>' : '') +
         '</div>' +
         '<div class="cn-review">' +
           '<div class="cn-review-head">REVIEW<span>복습 체크</span></div>' +
@@ -321,93 +347,104 @@
           '<span class="lg lg-key">핵심 어구·공식</span><span class="lg lg-ok">정답 포인트</span>' +
           '<span class="lg lg-warn">함정·오답 주의</span><span class="lg lg-tip">예외·팁</span></div>' +
         (fixes.length ? '<div class="cov-fixes"><div class="cf-tile"><strong>핵심 수정</strong><span>' + fixes.length + '가지 한눈에</span></div>' +
-          '<ol class="cf-list' + (fixes.length === 6 ? ' cf-six' : '') + '">' + fixes.map(function (f, i) {
-            return '<li><span class="cf-num">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label">' + fmtText(f.label || '') + '</strong>' +
-              (f.sub ? '<span class="cf-sub">' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
+          '<ol class="cf-list' + (fixes.length === 6 ? ' cf-six' : '') + '">' + fixes.map(function (x, i) {
+            var f = x.f, fp = 'corrections[' + x.oi + ']';
+            return '<li><span class="cf-num" data-ne="1">' + (i + 1) + '</span><div class="cf-body"><strong class="cf-label"' + ep(fp + '.label') + '>' + fmtText(f.label || '') + '</strong>' +
+              (f.sub ? '<span class="cf-sub"' + ep(fp + '.sub') + '>' + fmtText(f.sub) + '</span>' : '') + '</div></li>';
           }).join('') + '</ol></div>' : '') +
       '</div>' +
     '</header>';
   }
 
-  function renderCornellSection(sec) {
+  function renderCornellSection(sec, sp, opts) {
     var s = sec || {};
     var acc = TONES.indexOf(s.accent) >= 0 ? s.accent : 'sky';
     return '<section class="note-section cn-section tone-' + acc + '">' +
       '<div class="part-band cn-part">' +
-        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge">' + fmtText(s.badge || 'PART') + '</span></div>' +
-        '<div class="cn-note cn-part-note"><h2 class="pb-title">' + fmtText(s.title || '') + '</h2>' +
-          (s.titleEn ? '<span class="pb-en">' + escHtml(s.titleEn) + '</span>' : '') + '</div>' +
+        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge"' + ep(sp + '.badge') + '>' + fmtText(s.badge || 'PART') + '</span></div>' +
+        '<div class="cn-note cn-part-note"><h2 class="pb-title"' + ep(sp + '.title') + '>' + fmtText(s.title || '') + '</h2>' +
+          (s.titleEn ? '<span class="pb-en"' + ep(sp + '.titleEn') + '>' + escHtml(s.titleEn) + '</span>' : '') + '</div>' +
       '</div>' +
-      (s.blocks || []).map(function (b, i) { return renderCornellBlock(b, i + 1); }).join('') +
+      (s.blocks || []).map(function (b, i) { return renderCornellBlock(b, i + 1, sp + '.blocks[' + i + ']', opts); }).join('') +
       '</section>';
   }
 
-  function renderCornellFinal(f, doc) {
+  function renderCornellFinal(f, doc, opts, fp) {
     if (!f || typeof f !== 'object') return '';
     doc = doc || {};
+    opts = opts || {};
+    var exam = !!opts.exam;
+    fp = fp || 'final';
     var ox = (f.ox || []).filter(function (o) { return o && o.statement; });
     var list = (f.checklist || []).filter(Boolean);
     var rows = (f.cheatRows || []).filter(function (r) { return r && (r.key || r.value); });
     var fixes = (doc.corrections || []).filter(function (c) { return c && (c.label || c.sub); });
     var out = '<section class="note-final cn-final tone-amber">' +
       '<div class="part-band final-band cn-part">' +
-        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge">' + fmtText(f.badge || 'FINAL') + '</span></div>' +
-        '<div class="cn-note cn-part-note"><h2 class="pb-title">' + fmtText(f.title || '시험 직전 10초 점검') + '</h2>' +
-          (f.titleEn ? '<span class="pb-en">' + escHtml(f.titleEn) + '</span>' : '') + '</div>' +
+        '<div class="cn-cue cn-part-cue"><span class="cn-part-badge"' + ep(fp + '.badge') + '>' + fmtText(f.badge || 'FINAL') + '</span></div>' +
+        '<div class="cn-note cn-part-note"><h2 class="pb-title"' + ep(fp + '.title') + '>' + fmtText(f.title || '시험 직전 10초 점검') + '</h2>' +
+          (f.titleEn ? '<span class="pb-en"' + ep(fp + '.titleEn') + '>' + escHtml(f.titleEn) + '</span>' : '') + '</div>' +
       '</div>';
     /* 하단 요약 박스 — final.cheatRows 우선, 없으면 핵심 수정 → 체크리스트 순으로 간단 정리 */
-    var sumItems = rows.length ? rows.map(function (r) { return { key: r.key || '', val: r.value || '' }; })
-      : (fixes.length ? fixes.map(function (c) { return { key: c.label || '', val: c.sub || '' }; })
-        : list.map(function (c) { return { key: '', val: c }; }));
+    var sumItems = rows.length ? rows.map(function (r, i) { return { key: r.key || '', val: r.value || '', kp: fp + '.cheatRows[' + i + '].key', vp: fp + '.cheatRows[' + i + '].value' }; })
+      : (fixes.length ? fixes.map(function (c, i) { return { key: c.label || '', val: c.sub || '', kp: 'corrections[' + i + '].label', vp: 'corrections[' + i + '].sub' }; })
+        : list.map(function (c, i) { return { key: '', val: c, kp: '', vp: fp + '.checklist[' + i + ']' }; }));
     if (sumItems.length) {
       out += '<div class="cn-summary"><div class="cn-summary-head">' +
         '<span class="cn-summary-label">SUMMARY</span><span class="cn-summary-dot">·</span><span class="cn-summary-title">핵심 요약</span>' +
         '<span class="cn-summary-hint">' + (rows.length ? '한 줄씩 떠올려 보세요' : (fixes.length ? '핵심 수정 모음' : '마지막 체크')) + '</span></div>' +
         '<ol class="cn-sum-list">' + sumItems.map(function (it) {
-          return '<li>' + (it.key ? '<span class="cn-sum-key">' + fmtText(it.key) + '</span>' : '') +
-            '<span class="cn-sum-val">' + fmtText(it.val) + '</span></li>';
+          return '<li>' + (it.key ? '<span class="cn-sum-key"' + ep(it.kp) + '>' + fmtText(it.key) + '</span>' : '') +
+            '<span class="cn-sum-val"' + ep(it.vp) + '>' + fmtText(it.val) + '</span></li>';
         }).join('') + '</ol></div>';
     }
     if (ox.length) {
-      out += '<div class="ox-box"><div class="ox-title">' + fmtText(f.oxTitle || ('빈출 함정 OX ' + ox.length + ' — 스스로 확인')) +
-        '<span class="ox-hint">맞으면 O · 틀리면 X</span></div><ol class="ox-list">' +
+      out += '<div class="ox-box"><div class="ox-title"' + ep(fp + '.oxTitle') + '>' + fmtText(f.oxTitle || ('빈출 함정 OX ' + ox.length + ' — 스스로 확인')) +
+        '<span class="ox-hint" data-ne="1">맞으면 O · 틀리면 X</span></div><ol class="ox-list">' +
         ox.map(function (o, i) {
           var ans = String(o.answer || '').trim().toUpperCase() === 'O' ? 'o' : 'x';
-          return '<li><span class="ox-check"></span><span class="ox-num">' + (i + 1) + '.</span>' +
-            '<span class="ox-main"><span class="ox-stmt">' + fmtText(o.statement) + '</span>' +
-            (o.explain ? '<span class="ox-ex">→ ' + fmtText(o.explain) + '</span>' : '') + '</span>' +
-            '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span></li>';
+          var op = fp + '.ox[' + i + ']';
+          return '<li><span class="ox-check"></span><span class="ox-num" data-ne="1">' + (i + 1) + '.</span>' +
+            '<span class="ox-main"><span class="ox-stmt"' + ep(op + '.statement') + '>' + fmtText(o.statement) + '</span>' +
+            (exam
+              ? '<span class="ox-ex ox-ex-blank" data-blank="1" aria-label="해설 가림"><span class="ox-write"></span></span>'
+              : (o.explain ? '<span class="ox-ex"' + ep(op + '.explain') + '>→ ' + fmtText(o.explain) + '</span>' : '')) + '</span>' +
+            (exam
+              ? '<span class="ox-ans ox-blank" data-blank="1" aria-label="정답 가림">[ O / X ]</span>'
+              : '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span>') + '</li>';
         }).join('') + '</ol></div>';
     }
     if (list.length) {
-      out += '<div class="fix-box"><div class="fix-title">' + fmtText(f.checklistTitle || ('핵심 수정 ' + list.length + '가지 체크리스트')) +
-        (f.checklistNote ? '<span class="fix-note">' + fmtText(f.checklistNote) + '</span>' : '') + '</div>' +
-        '<ul class="fix-list">' + list.map(function (c) {
-          return '<li><span class="fx-check"></span><span>' + fmtText(c) + '</span></li>';
+      out += '<div class="fix-box"><div class="fix-title"' + ep(fp + '.checklistTitle') + '>' + fmtText(f.checklistTitle || ('핵심 수정 ' + list.length + '가지 체크리스트')) +
+        (f.checklistNote ? '<span class="fix-note" data-ne="1">' + fmtText(f.checklistNote) + '</span>' : '') + '</div>' +
+        '<ul class="fix-list">' + list.map(function (c, i) {
+          return '<li><span class="fx-check"></span><span' + ep(fp + '.checklist[' + i + ']') + '>' + fmtText(c) + '</span></li>';
         }).join('') + '</ul></div>';
     }
     return out + '</section>';
   }
 
-  function renderCornell(doc) {
+  function renderCornell(doc, opts) {
     doc = doc || {};
-    return renderCornellCover(doc) +
-      '<div class="note-sections">' + (doc.sections || []).map(renderCornellSection).join('') + '</div>' +
-      renderCornellFinal(doc.final, doc) + renderFoot(doc);
+    return renderCornellCover(doc, opts) +
+      '<div class="note-sections">' + (doc.sections || []).map(function (s, i) { return renderCornellSection(s, 'sections[' + i + ']', opts); }).join('') + '</div>' +
+      renderCornellFinal(doc.final, doc, opts, 'final') + renderFoot(doc);
   }
 
-  function renderNoteInner(doc, design) {
+  function renderNoteInner(doc, design, opts) {
     doc = doc || {};
+    opts = opts || {};
     var d = normDesign(design);
-    if (d === 'cornell') return renderCornell(doc);
-    return renderCover(doc, d) +
-      '<div class="note-sections">' + (doc.sections || []).map(function (s) { return renderSection(s, d); }).join('') + '</div>' +
-      renderFinal(doc.final, d) + renderFoot(doc);
+    if (d === 'cornell') return renderCornell(doc, opts);
+    return renderCover(doc, d, opts) +
+      '<div class="note-sections">' + (doc.sections || []).map(function (s, i) { return renderSection(s, 'sections[' + i + ']', d, opts); }).join('') + '</div>' +
+      renderFinal(doc.final, d, opts, 'final') + renderFoot(doc);
   }
 
-  function buildSheet(doc, design) {
+  function buildSheet(doc, design, opts) {
+    opts = opts || {};
     var d = normDesign(design);
-    return '<div class="sheet design-' + d + '" data-design="' + d + '">' + renderNoteInner(doc, d) + '</div>';
+    return '<div class="sheet design-' + d + '" data-design="' + d + '"' + (opts.exam ? ' data-exam="1"' : '') + '>' + renderNoteInner(doc, d, opts) + '</div>';
   }
 
   function countNote(doc) {
@@ -1739,7 +1776,19 @@
     ".sheet.design-sage_grammar .fix-box{padding:3px 9px;margin-top:4px}",
     ".sheet.design-sage_grammar .fix-list{margin-top:2px}",
     ".sheet.design-sage_grammar .note-foot{margin-top:4px;padding-top:2px}",
-    "}"
+    "}",
+    "/* ============ 시험지 모드(정답 숨김) — 빈칸·작성선·[ O / X ] ============ */",
+    ".sheet .ck-a-blank{display:inline-block;min-width:96px;max-width:46%;vertical-align:baseline}",
+    ".sheet .ck-write{display:inline-block;width:100%;min-width:96px;height:1em;border-bottom:1.3px solid #9aa7bb;vertical-align:-2px}",
+    ".sheet .ox-ex-blank{display:inline-block;min-width:55%;max-width:100%;vertical-align:middle}",
+    ".sheet .ox-write{display:inline-block;width:100%;min-width:110px;height:0.95em;border-bottom:1.2px dotted #a7b3c4;vertical-align:-2px}",
+    ".sheet[data-exam=\"1\"] .ox-list li{grid-template-columns:14px 19px minmax(0,1fr) auto !important;column-gap:6px}",
+    ".sheet[data-exam=\"1\"] .ox-ans.ox-blank{width:auto !important;height:auto !important;min-width:0 !important;padding:1px 5px !important;border:1.2px solid #94a3b8 !important;border-radius:4px !important;background:#fff !important;color:#475569 !important;display:inline-flex !important;align-items:center;justify-content:center;font:800 8px \"Noto Sans KR\",sans-serif !important;white-space:nowrap;line-height:1.5}",
+    ".sheet[data-exam=\"1\"] .ox-check{background:transparent !important;border:1.3px solid #94a3b8}",
+    ".sheet[data-exam=\"1\"] .ck-write{min-width:72px}",
+    ".sheet[data-exam=\"1\"] .design-cheat .ox-ex-blank{display:none}",
+    ".sheet.design-cheat[data-exam=\"1\"] .ox-ex-blank{display:none}",
+    ".sheet.design-cheat[data-exam=\"1\"] .ox-ans.ox-blank{font-size:7px !important;padding:1px 3px !important}"
   ].join('\n');
 
   function injectNoteCSS() {

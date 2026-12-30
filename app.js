@@ -45,7 +45,8 @@
     progress: null, copyPart: 1, copyPartNotes: {}, copyR1Parts: {},
     review2Undo: null,
     s5Folded: false, s5Reopen: false,
-    lnPreviewOpen: false
+    lnPreviewOpen: false,
+    editMode: false, editOrig: {}, editUndo: [], examMode: false
   };
 
   /* ============================================================
@@ -750,6 +751,7 @@
     state.confirmCopy = null; state.inspectOpen = {};
     state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.lnPreviewOpen = false;
+    clearEditState();
     state.maxStep = Math.min(state.maxStep, 1);
     renderStepper();
   }
@@ -757,8 +759,12 @@
     state.note = null; state.review2 = null; state.loading = null; state.currentId = null;
     state.confirmCopy = null;
     state.progress = null; state.copyPartNotes = {}; state.review2Undo = null;
+    clearEditState();
     state.maxStep = Math.min(state.maxStep, state.review1 ? 4 : 2);
     renderStepper();
+  }
+  function clearEditState() {
+    state.editMode = false; state.examMode = false; state.editOrig = {}; state.editUndo = [];
   }
 
   function onConceptEdited() {
@@ -770,6 +776,20 @@
      렌더링
      ============================================================ */
   function renderStepper() {
+    var stepper = $('#stepper');
+    var stepMode = state.copyTab === 'step';
+    if (stepper) {
+      stepper.classList.toggle('mode-one', !stepMode);
+      stepper.classList.toggle('mode-step', stepMode);
+    }
+    var flow = $('#stepperFlow');
+    if (flow) {
+      var arrow = '<span class="sf-arrow">→</span>';
+      flow.innerHTML =
+        '<span class="sf-one"><b>기본 동선</b> ' + ['1 입력', '2 디자인', '3 AI ① 검토', '4 지적 확인', '6 AI ② 검토', '7 완성'].join(' ' + arrow + ' ') +
+          ' <span class="sf-opt">· 5 노트 작성은 ‘한 번에 생성’에선 접힘 (단계별로 하기에서 열림)</span></span>' +
+        '<span class="sf-step"><b>단계별 동선</b> ' + ['1 입력', '2 디자인', '3 AI ① 검토', '4 지적 확인', '5 노트 작성', '6 AI ② 검토', '7 완성'].join(' ' + arrow + ' ') + '</span>';
+    }
     $$('#stepper .stp').forEach(function (btn) {
       var n = +btn.dataset.step;
       btn.classList.toggle('on', n === state.step);
@@ -822,7 +842,9 @@
     var el = $('#aiCombo'); if (!el) return;
     var raw = String(state.conceptText || '');
     if (!AI || raw.trim().length < 15) { el.hidden = true; el.innerHTML = ''; return; }
-    var combo = AI.recommendCombo(raw, state.trapFindings);
+    /* 파트 수는 아래 분할 배너와 같은 실제 분할 결과(conceptSplit)를 그대로 넘긴다. */
+    var sp = conceptSplit();
+    var combo = AI.recommendCombo(raw, state.trapFindings, { parts: sp.split ? sp.count : null });
     var r = combo.review, g = combo.generate;
     var meta = '이 글 ' + combo.length.toLocaleString() + '자 · 문단 ' + r.paragraphs + ' · 문장 ' + r.sentences +
       ' · 함정 ' + combo.trapCount + '곳' + (combo.keywords.length ? ' · 키워드 ' + combo.keywords.slice(0, 4).join('/') : '');
@@ -834,7 +856,7 @@
       '<div class="ac-badges">' +
         '<span class="ac-badge ' + esc(r.primary) + '">🔍 검토(1차·2차): <b>' + esc(r.label) + ' 추천</b></span>' +
         '<span class="ac-badge ' + esc(g.primary) + '">✍️ 노트 작성: <b>' + esc(g.label) + ' 추천</b></span>' +
-        (g.long ? '<span class="ac-badge long">✂️ 긴 글 ' + r.length.toLocaleString() + '자 — 파트별 진행</span>' : '') +
+        (g.long ? '<span class="ac-badge long">✂️ 긴 글 ' + r.length.toLocaleString() + '자' + (sp.split ? ' → ' + sp.count + '파트 분할' : ' — 파트별 진행') + '</span>' : '') +
       '</div>' +
       '<p class="ac-reason"><b>이유</b> ' + esc(combo.reason) + (g.tip ? ' ' + esc(g.tip) : '') + '</p>' +
       (dr ? '<div class="ac-design" data-design="' + esc(dr.design) + '" title="' + esc(dr.reason) + '">' +
@@ -847,7 +869,8 @@
   /* ---------- 입력 글 특징 → 8종 디자인 자동 추천 (순수 JS · ai_reco.js) ---------- */
   function designRecoNow() {
     if (!AI || typeof AI.recommendDesign !== 'function') return null;
-    return AI.recommendDesign(String(state.conceptText || ''), state.trapFindings);
+    var sp = conceptSplit();
+    return AI.recommendDesign(String(state.conceptText || ''), state.trapFindings, { parts: sp.split ? sp.count : null });
   }
   function selectDesignReco(d) {
     if (!isDesign(d)) return;
@@ -1292,7 +1315,12 @@
   }
   function recoFor(kind) {
     if (!AI) return { primary: 'claude', label: 'Claude', reason: '', tip: '', keywords: [], trapCount: 0, length: 0, long: false, parts: 1 };
-    return AI.recommendAI(kind, recoConceptFor(kind), null, { skippedReview1: !state.review1, design: state.design });
+    /* 긴 글 파트 수는 실제 분할 결과(conceptSplit)와 같은 값을 넘겨 분할 배너와 100% 일치시킨다.
+       파트별로 나눠 진행 중(activeCopyPart)이면 지금 보고 있는 파트 1개 기준으로 표시한다. */
+    var sp = conceptSplit();
+    var partText = (kind === 'review1' || kind === 'generate') ? activeCopyPart() : null;
+    var parts = partText ? 1 : (sp.split ? sp.count : 1);
+    return AI.recommendAI(kind, recoConceptFor(kind), null, { skippedReview1: !state.review1, design: state.design, parts: parts });
   }
 
   function precopyHtml(kind, panel, promptText) {
@@ -1819,18 +1847,158 @@
         ? '<span class="badge-soft ' + (open ? 'warn' : 'ok') + '">' + (open ? '⚠' : '✅') + ' 2차 검토 ' + esc(verdictTxt) + '</span>'
         : '<span class="badge-soft muted">2차 검토 생략됨 (선택)</span><button type="button" class="btn soft small done-r2-btn" id="goReview2From7" title="6단계에서 2차 검토를 한 번 더 해요">2차 검토하기 →</button>') +
       '<span class="badge-soft">' + c.sections + '파트 · ' + c.blocks + '블록</span>' +
+      (state.examMode ? '<span class="badge-soft warn" id="examStateBadge">📝 시험지 모드 · 정답 숨김</span>' : '') +
+      (state.editMode ? '<span class="badge-soft brand" id="editStateBadge">✏️ 직접 고치는 중</span>' : '') +
       (state.sample ? '<span class="badge-soft sample">✨ 샘플</span>' : '');
     $$('#designSwitch .ds-btn').forEach(function (b) { b.classList.toggle('on', b.dataset.design === state.design); b.setAttribute('aria-selected', String(b.dataset.design === state.design)); });
     $$('#zoomSeg button').forEach(function (b) { b.classList.toggle('on', b.dataset.zoom === state.zoom); });
     var sheet = $('#pvSheet');
     sheet.className = 'sheet design-' + state.design;
     sheet.dataset.design = state.design;
-    /* 코넬은 큐(Cue) 열·상단 복습 체크·하단 SUMMARY 구조가 따로 있어 디자인별 마크업으로 그린다. 나머지 7종은 기존과 100% 동일. */
-    sheet.innerHTML = NoteRender.renderNoteInner(note, state.design === 'cornell' ? 'cornell' : null);
+    /* 코넬은 큐(Cue) 열·상단 복습 체크·하단 SUMMARY 구조가 따로 있어 디자인별 마크업으로 그린다. 나머지 7종은 기존과 100% 동일.
+       paths:true → 각 텍스트에 data-ep(수정 경로) 부여(직접 고치기용), exam:true → 시험지 모드(정답·해설 미포함) */
+    sheet.innerHTML = NoteRender.renderNoteInner(note, state.design === 'cornell' ? 'cornell' : null, { paths: true, exam: !!state.examMode });
+    if (state.examMode) sheet.setAttribute('data-exam', '1'); else sheet.removeAttribute('data-exam');
+    applySheetEditMode();
     $('#saveLibBtn').textContent = state.currentId ? '💾 보관함에 업데이트' : '💾 보관함에 저장';
+    updateStep7Toggles();
     fitPreview();
     setTimeout(fitPreview, 60);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fitPreview(); });
+  }
+
+  /* ---------- STEP 7 · 직접 고치기(인라인 편집) · 시험지 모드 ---------- */
+  function updateStep7Toggles() {
+    var eb = $('#editBtn'), xb = $('#examBtn'), bar = $('#editBar');
+    if (eb) {
+      eb.classList.toggle('toggle-on', !!state.editMode);
+      eb.setAttribute('aria-pressed', String(!!state.editMode));
+      eb.textContent = state.editMode ? '✅ 편집 완료' : '✏️ 직접 고치기';
+    }
+    if (xb) {
+      xb.classList.toggle('toggle-on', !!state.examMode);
+      xb.setAttribute('aria-pressed', String(!!state.examMode));
+      xb.textContent = state.examMode ? '📝 시험지 모드 켜짐 (정답 숨김)' : '📝 시험지 모드 (정답 숨김)';
+    }
+    if (bar) bar.hidden = !state.editMode;
+    var und = $('#editUndoBtn'); if (und) und.disabled = !(state.editMode && state.editUndo && state.editUndo.length);
+    updateEditCount();
+  }
+  function editCountNow() { return Object.keys(state.editOrig || {}).length; }
+  function updateEditCount() {
+    var el = $('#editCount'); if (!el) return;
+    el.textContent = '수정 ' + editCountNow() + '건';
+    el.classList.toggle('has', editCountNow() > 0);
+  }
+  function applySheetEditMode() {
+    var sheet = $('#pvSheet'); if (!sheet) return;
+    sheet.classList.toggle('editing', !!state.editMode);
+    $$('#pvSheet [data-ep]').forEach(function (el) {
+      if (state.editMode) {
+        try { el.setAttribute('contenteditable', 'plaintext-only'); } catch (e) { el.setAttribute('contenteditable', 'true'); }
+        if (el.contentEditable && el.contentEditable !== 'plaintext-only' && el.contentEditable !== 'true') el.setAttribute('contenteditable', 'true');
+        el.setAttribute('spellcheck', 'false');
+      } else {
+        el.removeAttribute('contenteditable');
+        el.removeAttribute('spellcheck');
+      }
+    });
+  }
+  /* data-ep 경로("sections[0].blocks[2].cards[1].lines[0]") → 객체 접근 */
+  function pathTokens(path) {
+    return String(path == null ? '' : path).replace(/\[(\d+)\]/g, '.$1').split('.').filter(function (s) { return s !== ''; });
+  }
+  function getAtPath(obj, path) {
+    var toks = pathTokens(path), cur = obj;
+    for (var i = 0; i < toks.length; i++) { if (cur == null) return undefined; cur = cur[toks[i]]; }
+    return cur;
+  }
+  function setAtPath(obj, path, value) {
+    var toks = pathTokens(path); if (!obj || !toks.length) return false;
+    var cur = obj;
+    for (var i = 0; i < toks.length - 1; i++) {
+      if (cur[toks[i]] == null) cur[toks[i]] = /^\d+$/.test(toks[i + 1]) ? [] : {};
+      cur = cur[toks[i]];
+    }
+    cur[toks[toks.length - 1]] = value;
+    return true;
+  }
+  /* 편집 중인 요소의 평범 텍스트만 읽는다(배지·번호·힌트 같은 data-ne 장식 제외). */
+  function readEditableText(el) {
+    if (!el) return '';
+    var c = el.cloneNode(true);
+    var ne = c.querySelectorAll ? c.querySelectorAll('[data-ne]') : [];
+    for (var i = 0; i < ne.length; i++) { if (ne[i].parentNode) ne[i].parentNode.removeChild(ne[i]); }
+    var t = String(c.textContent || '').replace(/\u00a0/g, ' ');
+    return t.replace(/\r/g, '').replace(/\n{3,}/g, '\n\n').trim();
+  }
+  function setEditableText(el, val) {
+    if (!el || (el.querySelector && el.querySelector('[data-ne]'))) return false;
+    el.textContent = val; return true;
+  }
+  function pushEditHistory(path, prev) {
+    var h = state.editUndo || (state.editUndo = []);
+    if (state.editOrig[path] === undefined) state.editOrig[path] = prev;
+    var last = h[h.length - 1], now = Date.now();
+    if (last && last.path === path && (now - last.t) < 1200) { last.t = now; return; }
+    h.push({ path: path, prev: prev, t: now });
+    if (h.length > 120) h.shift();
+  }
+  var libSyncTimer = null;
+  function scheduleLibrarySync() {
+    if (!state.currentId) return;
+    clearTimeout(libSyncTimer);
+    libSyncTimer = setTimeout(function () { if (state.note && state.currentId) saveLibraryItem(true); }, 500);
+  }
+  function onSheetEditInput(e) {
+    if (!state.editMode || !state.note) return;
+    var el = e.target && e.target.closest ? e.target.closest('#pvSheet [data-ep]') : null;
+    if (!el) return;
+    var path = el.getAttribute('data-ep'); if (!path) return;
+    var val = readEditableText(el);
+    var curRaw = getAtPath(state.note, path);
+    var cur = (typeof curRaw === 'string') ? curRaw : (curRaw == null ? '' : String(curRaw));
+    if (val === cur) return;
+    pushEditHistory(path, cur);
+    setAtPath(state.note, path, val);
+    /* 같은 경로를 쓰는 다른 자리(표지·코넬 큐 등)도 즉시 맞춘다 */
+    $$('#pvSheet [data-ep]').forEach(function (o) {
+      if (o === el || o.getAttribute('data-ep') !== path) return;
+      setEditableText(o, val);
+    });
+    if (path === 'meta.title') { var h = $('#h-step7'); if (h) h.textContent = (val || '노트') + ' 완성됐어요 🎉'; }
+    updateStep7Toggles();
+    scheduleLibrarySync();
+  }
+  function undoLastEdit() {
+    if (!state.note || !state.editUndo || !state.editUndo.length) return;
+    var rec = state.editUndo.pop();
+    setAtPath(state.note, rec.path, rec.prev);
+    var curNow = getAtPath(state.note, rec.path);
+    if (state.editOrig[rec.path] !== undefined && curNow === state.editOrig[rec.path]) delete state.editOrig[rec.path];
+    renderStep7();
+    scheduleLibrarySync();
+    toast('↩ 마지막 수정을 되돌렸어요');
+  }
+  function finishEditMode() {
+    state.editMode = false;
+    state.editOrig = {}; state.editUndo = [];
+    if (state.currentId && state.note) { clearTimeout(libSyncTimer); saveLibraryItem(true); }
+    renderStep7();
+  }
+  function toggleEditMode() {
+    if (!state.note) return;
+    if (state.editMode) { finishEditMode(); toast('✅ 편집 완료 — 고친 내용이 노트·인쇄에 그대로 반영됐어요'); return; }
+    state.editMode = true; state.editOrig = {}; state.editUndo = [];
+    renderStep7();
+    var first = $('#pvSheet [data-ep]'); if (first && first.scrollIntoView) { try { first.scrollIntoView({ block: 'center' }); } catch (e) {} }
+    toast('✏️ 직접 고치기 켜짐 — 노트 안의 글자를 눌러 바로 고쳐 보세요');
+  }
+  function toggleExamMode() {
+    if (!state.note) return;
+    state.examMode = !state.examMode;
+    renderStep7();
+    toast(state.examMode ? '📝 시험지 모드 켜짐 — 스스로 확인·OX 정답과 해설을 가렸어요 (인쇄·PDF에도 적용)' : '📝 시험지 모드 꺼짐 — 정답 포함 개념 정리본으로 돌아왔어요');
   }
 
   function fitPreview() {
@@ -1874,6 +2042,7 @@
     if (openUnsolved > 0) val.verdict = 'revise';
     state.review2 = val;
     state.review2Undo = (stats.applied > 0 && original && !opts.noApply && !opts.keepOriginalOff) ? original : null;
+    clearEditState();
     state.currentId = null;
     state.maxStep = Math.max(state.maxStep, 7);
   }
@@ -1905,6 +2074,7 @@
   function startSample() {
     applySampleInputs();
     state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    clearEditState();
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     state.maxStep = Math.max(state.maxStep, 2);
     state.step = 1; render(); window.scrollTo(0, 0);
@@ -1912,6 +2082,7 @@
   }
   function exitSample() {
     state.sample = false; state.autoPlaying = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.maxStep = 1; state.step = 1;
+    clearEditState();
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {};
     render(); window.scrollTo(0, 0);
     toast('샘플 모드를 껐어요 — 입력은 그대로 두었으니 직접 고쳐 써도 돼요');
@@ -1987,8 +2158,9 @@
   function doPrint() {
     if (!state.note) return;
     var portal = $('#printPortal');
-    portal.innerHTML = NoteRender.buildSheet(state.note, state.design);
-    document.title = ((state.note.meta && state.note.meta.title) || '노트') + ' · ' + NoteRender.DESIGN_NAMES[state.design];
+    /* 시험지 모드면 인쇄 포털도 정답·해설이 아예 빠진 시험지로 그려 정답이 새지 않는다. 편집 점선·버튼은 포털에 없다. */
+    portal.innerHTML = NoteRender.buildSheet(state.note, state.design, { exam: !!state.examMode });
+    document.title = ((state.note.meta && state.note.meta.title) || '노트') + ' · ' + NoteRender.DESIGN_NAMES[state.design] + (state.examMode ? ' (시험지 모드)' : '');
     setTimeout(function () {
       try { window.print(); } catch (e) { toast('인쇄 창을 열지 못했어요'); }
     }, 80);
@@ -2010,18 +2182,18 @@
   }
   function exportHtml() {
     if (!state.note) return;
-    var sheet = NoteRender.buildSheet(state.note, state.design);
+    var sheet = NoteRender.buildSheet(state.note, state.design, { exam: !!state.examMode });
     var title = [(state.note.meta && state.note.meta.title) || '학습 노트', state.note.meta && state.note.meta.subtitle].filter(Boolean).join(' ');
     var html = '<!doctype html>\n<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-      '<title>' + esc(title) + ' · ' + esc(NoteRender.DESIGN_NAMES[state.design]) + '</title>' +
+      '<title>' + esc(title) + ' · ' + esc(NoteRender.DESIGN_NAMES[state.design]) + (state.examMode ? ' (시험지 모드)' : '') + '</title>' +
       '<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>' +
       '<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700;800;900&family=Yeon+Sung&display=swap" rel="stylesheet">' +
       '<style>\n' + NoteRender.NOTE_CSS + '\n' +
       'html,body{margin:0;background:#e9edf4}\n.export-wrap{display:flex;justify-content:center;padding:24px 10px}\n.export-wrap .sheet{box-shadow:0 10px 30px -14px rgba(20,30,60,.35)}\n' +
       '@page{size:A4 portrait;margin:0}\n@media print{html,body{background:#fff}.export-wrap{padding:0;display:block}.export-wrap .sheet{box-shadow:none!important}}\n</style></head>\n' +
       '<body><div class="export-wrap">' + sheet + '</div></body></html>';
-    download('eng-note-' + slug(title) + '-' + state.design + '.html', html, 'text/html');
-    toast('⬇ HTML 파일을 내보냈어요 — 브라우저로 열면 인쇄·PDF 저장도 그대로 돼요');
+    download('eng-note-' + slug(title) + '-' + state.design + (state.examMode ? '-exam' : '') + '.html', html, 'text/html');
+    toast(state.examMode ? '⬇ 시험지 모드(정답 숨김) HTML을 내보냈어요' : '⬇ HTML 파일을 내보냈어요 — 브라우저로 열면 인쇄·PDF 저장도 그대로 돼요');
   }
 
   function saveLibraryItem(silent) {
@@ -2151,6 +2323,7 @@
     var it = null;
     for (var i = 0; i < state.library.length; i++) if (state.library[i].id === id) { it = state.library[i]; break; }
     if (!it) return;
+    clearEditState();
     state.note = clone(it.note); state.review1 = it.review1 ? clone(it.review1) : null; state.review2 = it.review2 ? clone(it.review2) : null;
     state.decisions = it.decisions ? clone(it.decisions) : {};
     state.design = isDesign(it.design) ? it.design : 'goodnote';
@@ -2186,6 +2359,7 @@
     }
     state.sample = false; state.review1 = r1.value; state.decisions = {};
     state.confirmCopy = null;
+    clearEditState();
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
     state.note = noteVal; state.review2 = r2; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
     state.autoPlaying = false; updatePlayBtn();
@@ -2587,8 +2761,8 @@
     $('#toStep3').addEventListener('click', function () { state.maxStep = Math.max(state.maxStep, 3); goStep(3); });
 
     /* STEP 3 */
-    $('#copyTabOne').addEventListener('click', function () { state.copyTab = 'one'; state.confirmCopy = null; renderStep3(); });
-    $('#copyTabStep').addEventListener('click', function () { state.copyTab = 'step'; state.confirmCopy = null; renderStep3(); });
+    $('#copyTabOne').addEventListener('click', function () { state.copyTab = 'one'; state.confirmCopy = null; render(); });
+    $('#copyTabStep').addEventListener('click', function () { state.copyTab = 'step'; state.confirmCopy = null; render(); });
     $('#applyOneShot').addEventListener('click', applyOneShot);
     $('#applyR1').addEventListener('click', applyReview1);
     $('#backTo2').addEventListener('click', function () { goStep(2); });
@@ -2649,6 +2823,12 @@
     $('#exportJsonBtn').addEventListener('click', exportJson);
     $('#exportHtmlBtn').addEventListener('click', exportHtml);
     $('#saveLibBtn').addEventListener('click', function () { saveLibraryItem(false); });
+    /* STEP 7 · 직접 고치기(인라인 편집) · 시험지 모드 토글 */
+    $('#editBtn').addEventListener('click', toggleEditMode);
+    $('#editDoneBtn').addEventListener('click', function () { if (state.editMode) { finishEditMode(); toast('✅ 편집 완료 — 고친 내용이 노트·인쇄에 그대로 반영됐어요'); } });
+    $('#editUndoBtn').addEventListener('click', undoLastEdit);
+    $('#examBtn').addEventListener('click', toggleExamMode);
+    $('#pvSheet').addEventListener('input', onSheetEditInput);
     $('#backTo6').addEventListener('click', function () { goStep(6); });
     $('#doneBadges').addEventListener('click', function (e) {
       if (!e.target.closest('#goReview2From7')) return;
@@ -2739,6 +2919,7 @@
 
   function resetAll() {
     state.step = 1; state.maxStep = 1; state.sample = false; state.review1 = null; state.decisions = {}; state.note = null; state.review2 = null; state.loading = null; state.currentId = null; state.autoPlaying = false;
+    clearEditState();
     state.confirmCopy = null; state.inspectOpen = {}; state.promptOpen = {}; state.progress = null; state.copyPart = 1; state.copyPartNotes = {}; state.copyR1Parts = {}; state.review2Undo = null;
     state.s5Folded = false; state.s5Reopen = false;
     state.trapFindings = []; state.trapPick = {};
@@ -2778,6 +2959,9 @@
       commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
       designRecoNow: designRecoNow, renderDesignReco: renderDesignReco, selectDesignReco: selectDesignReco,
       recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
+      toggleEditMode: toggleEditMode, finishEditMode: finishEditMode, undoLastEdit: undoLastEdit, toggleExamMode: toggleExamMode,
+      getAtPath: getAtPath, setAtPath: setAtPath, readEditableText: readEditableText, pathTokens: pathTokens,
+      buildExamSheet: function (design) { return NoteRender.buildSheet(state.note, design || state.design, { exam: true }); },
       showParseFailure: showParseFailure, aiTargetUrl_ai: function (k) { return AI ? AI.aiTargetUrl(k) : ''; },
       applyReview2Result: function (raw) { var n = normalizeReview2(raw); if (!n.ok) return n; commitReview2(n.value); render(); return { ok: true, patchStats: state.review2.patchStats }; },
       exportLibraryBackup: exportLibraryBackup, importLibraryBackupText: importLibraryBackupText

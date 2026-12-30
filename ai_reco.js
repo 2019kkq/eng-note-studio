@@ -116,12 +116,24 @@
     return { count: count, list: list || [], categories: cats };
   }
 
+  /* 실제 자동 분할 결과(note_ops.js splitConcept) — 화면 배너·추천 카드의 파트 수를 100% 같게 맞추는 기준.
+     splitConcept이 없거나 실패하면 null을 돌려줘 기존 근사 계산식으로 안전하게 넘어간다. */
+  function splitInfoFromOps(text) {
+    try {
+      if (root.NoteOps && typeof root.NoteOps.splitConcept === 'function') {
+        var sp = root.NoteOps.splitConcept(String(text == null ? '' : text));
+        if (sp && typeof sp.count === 'number') return { split: !!sp.split, count: sp.count };
+      }
+    } catch (e) {}
+    return null;
+  }
+
   /**
    * 입력 글 + 단계를 분석해 추천 AI와 이유를 돌려주는 순수 함수.
    * @param {string} step 'review1' | 'generate' | 'review2' | 'oneshot'
    * @param {string} conceptText 개념 원문
    * @param {Array|Object|number|null} traps 사전 체크 결과(생략 시 TrapCheck로 자동 계산)
-   * @param {Object} [ctx] { skippedReview1?: boolean }
+   * @param {Object} [ctx] { skippedReview1?: boolean, parts?: number(실제 분할 파트 수), design?: string }
    */
   function recommendAI(step, conceptText, traps, ctx) {
     step = String(step || 'review1').toLowerCase();
@@ -133,7 +145,10 @@
     var kws = keywordHits(text);
     var sentences = countSentences(text);
     var paragraphs = countParagraphs(text);
-    var parts = len > PART_CHARS ? Math.max(2, Math.ceil(len / PART_CHARS)) : 1;
+    var ctxParts = (typeof ctx.parts === 'number' && isFinite(ctx.parts) && ctx.parts >= 1) ? Math.floor(ctx.parts) : null;
+    var spInfo = splitInfoFromOps(text);
+    var parts = ctxParts != null ? ctxParts : (spInfo ? spInfo.count : (len > PART_CHARS ? Math.max(2, Math.ceil(len / PART_CHARS)) : 1));
+    if (!len) parts = 0;
     var long = len >= LONG_CHARS || parts >= 3;
     var kwTxt = kws.slice(0, 4).join('/');
     var review = (step === 'review1' || step === 'review2');
@@ -257,8 +272,10 @@
   /* Step 1 미니 카드용: 검토 추천 + 노트 작성 추천 + 한 줄 이유 */
   function recommendCombo(conceptText, traps, ctx) {
     ctx = ctx || { skippedReview1: true };
+    var genCtx = { skippedReview1: true };
+    if (ctx && typeof ctx.parts === 'number') genCtx.parts = ctx.parts;
     var review = recommendAI('review1', conceptText, traps, ctx);
-    var generate = recommendAI('generate', conceptText, traps, { skippedReview1: true });
+    var generate = recommendAI('generate', conceptText, traps, genCtx);
     var reason;
     if (generate.primary === 'claude') reason = generate.reason;
     else if (generate.long) {
@@ -342,7 +359,8 @@
    *            scores:Object,empty:boolean,length:number,partCount:number,trapCount:number,
    *            keywords:string[],signals:Object}}
    */
-  function recommendDesign(conceptText, traps) {
+  function recommendDesign(conceptText, traps, ctx) {
+    ctx = ctx || {};
     var text = String(conceptText == null ? '' : conceptText);
     var len = text.trim().length;
     var ti = trapInfo(traps, text);
@@ -363,7 +381,11 @@
       };
     }
 
-    var partCount = designPartCount(text, len);
+    /* 파트 수: 실제 자동 분할이 일어나는 글이면 splitConcept 결과(count)를 그대로 쓰고,
+       분할 전 짧은 글은 눈에 보이는 파트 머리말 기준(designPartCount)을 쓴다. → 배너 파트 수와 항상 일치 */
+    var ctxPartsD = (typeof ctx.parts === 'number' && isFinite(ctx.parts) && ctx.parts >= 1) ? Math.floor(ctx.parts) : null;
+    var spInfoD = splitInfoFromOps(text);
+    var partCount = (ctxPartsD != null) ? ctxPartsD : (spInfoD && spInfoD.split ? spInfoD.count : designPartCount(text, len));
     var sf = structureStats(text);
     var listCount = sf.listCount;
     var arrowCount = countMatches(PROC_ARROW_RE, text);
