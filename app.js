@@ -46,7 +46,7 @@
     review2Undo: null,
     s5Folded: false, s5Reopen: false,
     lnPreviewOpen: false,
-    editMode: false, editOrig: {}, editUndo: [], examMode: false
+    editMode: false, editOrig: {}, editUndo: [], examMode: false, guard: null, guardApplied: []
   };
 
   /* ============================================================
@@ -765,7 +765,7 @@
     renderStepper();
   }
   function clearEditState() {
-    state.editMode = false; state.examMode = false; state.editOrig = {}; state.editUndo = [];
+    state.editMode = false; state.examMode = false; state.editOrig = {}; state.editUndo = []; state.guard = null; state.guardApplied = [];
   }
 
   function onConceptEdited() {
@@ -1925,9 +1925,150 @@
     applySheetEditMode();
     $('#saveLibBtn').textContent = state.currentId ? '💾 보관함에 업데이트' : '💾 보관함에 저장';
     updateStep7Toggles();
+    renderFinalGuardNow();
     fitPreview();
     setTimeout(fitPreview, 60);
     if (document.fonts && document.fonts.ready) document.fonts.ready.then(function () { fitPreview(); });
+  }
+
+  /* ---------- STEP 7 · 완성 자동 검수 (Final Quality Guard · note_guard.js · AI 비용 0) ----------
+     노트가 적용/복원되는 시점에 guardApply()로 안전 정리(임시 메모·짝 안 맞는 기호·빈 항목·OX 표기)를
+     자동 반영하고, STEP 7 화면에는 경고·원클릭 보완 안내를 컴팩트 배지/카드로 보여 준다. */
+  function guardApply(note) {
+    if (!note || typeof note !== 'object' || !window.NoteGuard || typeof NoteGuard.guard !== 'function') return note;
+    var res = NoteGuard.guard(note);
+    state.guard = res;
+    state.guardApplied = (res.fixes || []).slice();
+    return res.note;
+  }
+  function guardToastSuffix() {
+    var g = state.guard; if (!g || !g.counts) return '';
+    var p = [];
+    if (g.counts.fixed) p.push('자동 정리 ' + g.counts.fixed + '건');
+    if (g.counts.warnings) p.push('확인 ' + g.counts.warnings + '건');
+    return p.length ? ' · 🛡 완성 검수: ' + p.join(' · ') : '';
+  }
+  function guardViewNow() {
+    if (!state.note || !window.NoteGuard || typeof NoteGuard.guard !== 'function') return null;
+    return NoteGuard.guard(state.note);
+  }
+  function guardFixKindName(k) {
+    return ({ meta_memo: '임시 메모', unpaired_marker: '기호', space: '공백', ox_answer: 'OX 표기', empty_item: '빈 항목', empty_block: '빈 블록', empty_section: '빈 섹션' })[k] || '정리';
+  }
+  function guardFixListHtml(g, exam) {
+    var pending = g.fixes || [], applied = g.appliedFixes || [];
+    var all = applied.concat(pending);
+    if (!all.length) return '';
+    var items = all.map(function (f) {
+      if (exam && f.kind === 'ox_answer') {
+        return '<li><span class="fg-fix-k">OX 표기</span> <span class="fg-fix-t">OX 정답 표기를 정리했어요 (시험지 모드에서는 가림)</span></li>';
+      }
+      var where = (window.NoteGuard && NoteGuard.whereFor) ? NoteGuard.whereFor(f.path, g.note) : (f.path || '');
+      var ba = f.before ? ' <span class="fg-fix-ba">“' + esc(String(f.before).slice(0, 42)) + '”' + (f.after ? ' → “' + esc(String(f.after).slice(0, 42)) + '”' : ' → 삭제') + '</span>' : '';
+      return '<li><span class="fg-fix-k">' + esc(guardFixKindName(f.kind)) + '</span> <span class="fg-fix-t">' + esc(where) + ' — ' + esc(f.reason || '') + ba + '</span></li>';
+    }).join('');
+    return '<div class="fg-fixes"><div class="fg-sub-h">🧹 자동으로 정리한 내역 ' + all.length + '건' + (pending.length ? ' (반영 대기 ' + pending.length + '건)' : ' · 반영 완료') +
+      (pending.length ? '<button type="button" class="btn soft small fg-clean-btn" data-guard-clean="1">노트에 반영</button>' : '') +
+      '</div><ul class="fg-fix-list">' + items + '</ul></div>';
+  }
+  function guardTipsHtml(g) {
+    if (!g.tips || !g.tips.length) return '';
+    return '<div class="fg-tips"><div class="fg-sub-h">💡 인쇄·마무리 팁 (오류 아님)</div><ul class="fg-tip-list">' +
+      g.tips.map(function (t) { return '<li><b>' + esc(t.title) + '</b> — ' + esc(t.detail) + '</li>'; }).join('') + '</ul></div>';
+  }
+  function buildGuardHtml(g, exam) {
+    var nW = g.warnings.length, nF = (g.fixes.length + (g.appliedFixes || []).length), nT = g.tips.length;
+    var nId = Date.now().toString(36);
+    if (nW === 0) {
+      var chips = (nF ? '<span class="fg-chip clean">🧹 자동 정리 ' + nF + '건</span>' : '') + (nT ? '<span class="fg-chip tip">💡 인쇄 팁 ' + nT + '건</span>' : '');
+      if (!nF && !nT) return '<div class="fg-pass-row"><span class="fg-badge ok" id="fgPassBadge">✅ 완성 자동 검수 통과 (기호·메모·예외 누락 없음)</span></div>';
+      return '<details class="fg-details fg-pass-details"><summary class="fg-sum"><span class="fg-badge ok" id="fgPassBadge">✅ 완성 자동 검수 통과 (기호·메모·예외 누락 없음)</span>' + chips +
+        '<span class="fg-tg"><span class="fg-tg-open">접기 ▴</span><span class="fg-tg-closed">내역 보기 ▾</span></span></summary>' +
+        '<div class="fg-body">' + guardFixListHtml(g, exam) + guardTipsHtml(g) + '</div></details>';
+    }
+    var list = g.warnings.map(function (w, i) {
+      var detail = exam ? (w.examDetail || '') : (w.detail || '');
+      var btns = '';
+      if (w.action && w.action.type === 'add_line') {
+        btns += '<button type="button" class="btn primary small fg-add" data-guard-add="' + esc(w.action.kind) + '">➕ ' + esc(w.action.label || '한 줄 보완 추가') + '</button>';
+      }
+      btns += '<button type="button" class="btn soft small fg-edit-btn" data-guard-edit="' + i + '">✏️ 직접 고치기</button>';
+      return '<li class="fg-item kind-' + esc(w.kind) + '" data-kind="' + esc(w.kind) + '">' +
+        '<span class="fg-ico">⚠</span>' +
+        '<div class="fg-item-main"><div class="fg-item-title">' + esc(w.title) + '</div>' +
+          (detail ? '<div class="fg-item-detail">' + esc(detail) + '</div>' : '') +
+          (w.where ? '<div class="fg-item-where">📍 ' + esc(w.where) + '</div>' : '') + '</div>' +
+        '<div class="fg-item-btns">' + btns + '</div></li>';
+    }).join('');
+    var summary = '<span class="fg-badge warn" id="fgWarnBadge">🛡️ 완성 자동 검수 — 확인 ' + nW + '건</span>' +
+      (nF ? '<span class="fg-chip clean">🧹 자동 정리 ' + nF + '건</span>' : '') + (nT ? '<span class="fg-chip tip">💡 인쇄 팁 ' + nT + '건</span>' : '') +
+      (exam ? '<span class="fg-chip exam">📝 시험지 모드 · 정답·해설 숨김</span>' : '') +
+      '<span class="fg-tg"><span class="fg-tg-open">접기 ▴</span><span class="fg-tg-closed">펼치기 ▾</span></span>';
+    return '<details class="fg-details fg-warn-details" open><summary class="fg-sum">' + summary + '</summary>' +
+      '<div class="fg-body"><ol class="fg-list">' + list + '</ol>' + guardFixListHtml(g, exam) + guardTipsHtml(g) + '</div></details>';
+  }
+  function renderFinalGuardNow() {
+    var el = $('#finalGuard'); if (!el) return;
+    if (!state.note || !window.NoteGuard || typeof NoteGuard.guard !== 'function') { el.hidden = true; el.innerHTML = ''; return; }
+    var g = NoteGuard.guard(state.note);
+    g.appliedFixes = (state.guardApplied || []).slice();
+    state.guard = g;
+    el.hidden = false;
+    el.dataset.warn = String(g.warnings.length); el.dataset.fix = String(g.fixes.length + g.appliedFixes.length); el.dataset.tip = String(g.tips.length);
+    el.dataset.state = g.warnings.length ? 'warn' : 'pass';
+    el.innerHTML = buildGuardHtml(g, !!state.examMode);
+  }
+  function syncGuardLibrarySave() {
+    if (state.currentId && state.note) { clearTimeout(libSyncTimer); saveLibraryItem(true); }
+  }
+  function addGuardSupplement(kind) {
+    if (!state.note || !window.NoteGuard || typeof NoteGuard.applySupplement !== 'function') return;
+    var res = NoteGuard.applySupplement(state.note, kind);
+    if (!res.added) { toast('이미 같은 보완 줄이 들어 있어요'); return; }
+    if (state.editMode) { state.editMode = false; state.editOrig = {}; state.editUndo = []; }
+    state.note = res.note;
+    renderStep7();
+    syncGuardLibrarySave();
+    var left = state.guard ? state.guard.warnings.length : 0;
+    toast(left ? '➕ 한 줄 보완을 추가했어요 — 남은 확인 ' + left + '건' : '➕ 한 줄 보완을 추가했어요 — ✅ 완성 자동 검수 통과!');
+  }
+  function guardApplyClean() {
+    var g = state.guard;
+    if (!state.note || !g || !g.fixes || !g.fixes.length) { toast('반영할 자동 정리가 없어요'); return; }
+    var n = g.fixes.length;
+    state.note = clone(g.note);
+    state.guardApplied = (state.guardApplied || []).concat(g.fixes);
+    state.editOrig = {}; state.editUndo = [];
+    renderStep7();
+    syncGuardLibrarySave();
+    toast('🧹 자동 정리 ' + n + '건을 노트에 반영했어요');
+  }
+  function guardFindEditable(path) {
+    var sheet = $('#pvSheet'); if (!sheet) return null;
+    var all = $$('#pvSheet [data-ep]');
+    var el = path ? sheet.querySelector('[data-ep="' + path + '"]') : null;
+    if (el) return el;
+    var i;
+    for (i = 0; i < all.length; i++) { var epv = all[i].getAttribute('data-ep') || ''; if (epv === path || (path && epv.indexOf(path + '.') === 0) || (path && epv.indexOf(path + '[') === 0)) return all[i]; }
+    for (i = 0; i < all.length; i++) { var epv2 = all[i].getAttribute('data-ep') || ''; if (epv2 && path && path.indexOf(epv2) === 0) return all[i]; }
+    var base = path ? path.replace(/\.[^.\[\]]+$/, '') : '';
+    if (base) {
+      for (i = 0; i < all.length; i++) { var epv3 = all[i].getAttribute('data-ep') || ''; if (epv3.indexOf(base) === 0) return all[i]; }
+    }
+    return null;
+  }
+  function guardEditAt(idx) {
+    var g = state.guard; var w = g && g.warnings ? g.warnings[+idx] : null;
+    if (!w || !state.note) return;
+    if (!state.editMode) { state.editMode = true; state.editOrig = {}; state.editUndo = []; renderStep7(); }
+    var el = guardFindEditable(w.path || '');
+    if (el) {
+      try { el.scrollIntoView({ block: 'center' }); } catch (e) {}
+      if (el.focus) { try { el.focus({ preventScroll: true }); } catch (e2) { el.focus(); } }
+      toast('✏️ 직접 고치기로 이동했어요 — 고치면 검수 카드가 바로 다시 계산돼요');
+    } else {
+      toast('✏️ 직접 고치기 켜짐 — 표시된 위치(' + (w.where || '노트') + ')를 찾아 고쳐 주세요');
+    }
   }
 
   /* ---------- STEP 7 · 직접 고치기(인라인 편집) · 시험지 모드 ---------- */
@@ -2031,6 +2172,7 @@
     });
     if (path === 'meta.title') { var h = $('#h-step7'); if (h) h.textContent = (val || '노트') + ' 완성됐어요 🎉'; }
     updateStep7Toggles();
+    renderFinalGuardNow();
     scheduleLibrarySync();
   }
   function undoLastEdit() {
@@ -2106,6 +2248,7 @@
     state.review2 = val;
     state.review2Undo = (stats.applied > 0 && original && !opts.noApply && !opts.keepOriginalOff) ? original : null;
     clearEditState();
+    if (state.note) state.note = guardApply(state.note);
     state.currentId = null;
     state.maxStep = Math.max(state.maxStep, 7);
   }
@@ -2160,7 +2303,7 @@
   }
   async function runSampleGenerate(silent) {
     state.loading = 'generate'; render(); await sleep(850);
-    state.note = clone(SAMPLE.note); state.review2 = null; state.currentId = null;
+    state.note = guardApply(clone(SAMPLE.note)); state.review2 = null; state.currentId = null;
     state.loading = null; state.maxStep = Math.max(state.maxStep, 6); render();
     if (!silent) toast('✨ 샘플 노트 완성!');
   }
@@ -2177,7 +2320,7 @@
     if (!state.sample) applySampleInputs();
     state.review1 = clone(SAMPLE.review1); state.decisions = {};
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = clone(SAMPLE.note); state.review2 = clone(SAMPLE.review2);
+    state.note = guardApply(clone(SAMPLE.note)); state.review2 = clone(SAMPLE.review2);
     state.review2.autoFixes.forEach(function (f) { f.applied = true; f.sample = true; });
     state.review2.patchStats = { total: state.review2.autoFixes.length, applied: state.review2.autoFixes.length, failed: 0, sample: true };
     state.sample = true; state.loading = null; state.currentId = null; state.autoPlaying = false; state.review2Undo = null;
@@ -2387,7 +2530,7 @@
     for (var i = 0; i < state.library.length; i++) if (state.library[i].id === id) { it = state.library[i]; break; }
     if (!it) return;
     clearEditState();
-    state.note = clone(it.note); state.review1 = it.review1 ? clone(it.review1) : null; state.review2 = it.review2 ? clone(it.review2) : null;
+    state.note = guardApply(clone(it.note)); state.review1 = it.review1 ? clone(it.review1) : null; state.review2 = it.review2 ? clone(it.review2) : null;
     state.decisions = it.decisions ? clone(it.decisions) : {};
     state.design = isDesign(it.design) ? it.design : 'goodnote';
     state.grade = normGrade(it.grade, state.grade); state.unit = it.unit || (it.note.meta && it.note.meta.unit) || '';
@@ -2424,7 +2567,7 @@
     state.confirmCopy = null;
     clearEditState();
     state.review1.issues.forEach(function (it) { state.decisions[it.id] = 'accept'; });
-    state.note = noteVal; state.review2 = r2; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
+    state.note = guardApply(noteVal); state.review2 = r2; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyR1Parts = {}; state.copyPart = 1;
     state.autoPlaying = false; updatePlayBtn();
     /* 한 번에 생성: 유효한 note가 파싱됐으면 review2 유무와 상관없이 maxStep을 7까지 열고,
        흐름은 3 → 4단계(지적 확인)로 차근차근 이어 간다. (4단계 버튼이 6단계 2차 검토로 연결) */
@@ -2432,7 +2575,7 @@
     state.step = 4;
     render();
     window.scrollTo(0, 0);
-    toast('✅ 1차 검토·노트 생성 완료 — 4단계에서 수정 내용을 먼저 확인해 보세요!');
+    toast('✅ 1차 검토·노트 생성 완료' + guardToastSuffix() + ' — 4단계에서 수정 내용을 먼저 확인해 보세요!');
   }
   function applyReview1() {
     var el = $('#errR1'); clearJsonError(el);
@@ -2502,19 +2645,19 @@
       var notes = sp.parts.map(function (p) { return state.copyPartNotes[p.index]; }).filter(Boolean);
       var merged = (window.NoteOps && NoteOps.mergeNotes) ? NoteOps.mergeNotes(notes, { unit: state.unit }) : notes[0];
       var nm = normalizeNote(merged);
-      state.note = nm.ok ? nm.value : merged;
+      state.note = guardApply(nm.ok ? nm.value : merged);
       state.review2 = null; state.currentId = null; state.review2Undo = null; state.copyPart = 1;
       state.maxStep = Math.max(state.maxStep, 6);
       render();
       var cM = NoteRender.countNote(state.note);
-      toast('✅ ' + sp.count + '파트 병합 완료 — ' + cM.sections + '파트 · ' + cM.blocks + '블록');
+      toast('✅ ' + sp.count + '파트 병합 완료 — ' + cM.sections + '파트 · ' + cM.blocks + '블록' + guardToastSuffix());
       return;
     }
-    state.note = nn.value; state.review2 = null; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyPart = 1;
+    state.note = guardApply(nn.value); state.review2 = null; state.currentId = null; state.review2Undo = null; state.copyPartNotes = {}; state.copyPart = 1;
     state.maxStep = Math.max(state.maxStep, 6);
     render();
     var c = NoteRender.countNote(state.note);
-    toast('✅ 노트 JSON을 적용했어요 — ' + c.sections + '파트 · ' + c.blocks + '블록');
+    toast('✅ 노트 JSON을 적용했어요 — ' + c.sections + '파트 · ' + c.blocks + '블록' + guardToastSuffix());
   }
   function applyReview2() {
     var el = $('#errR2'); clearJsonError(el);
@@ -2922,6 +3065,12 @@
         if (!state.conceptText.trim()) { toast('영어 개념을 먼저 입력해 주세요'); return; }
         state.maxStep = Math.max(state.maxStep, 2); goStep(2); return;
       }
+      var gClean = e.target.closest('[data-guard-clean]');
+      if (gClean) { guardApplyClean(); return; }
+      var gAdd = e.target.closest('[data-guard-add]');
+      if (gAdd) { addGuardSupplement(gAdd.dataset.guardAdd); return; }
+      var gEdit = e.target.closest('[data-guard-edit]');
+      if (gEdit) { guardEditAt(gEdit.dataset.guardEdit); return; }
       var drBtn = e.target.closest('[data-dr-select]');
       if (drBtn) { selectDesignReco(drBtn.dataset.drSelect); return; }
       var pBtn = e.target.closest('[data-purpose-pick]');
@@ -3024,6 +3173,7 @@
       commitReview2: commitReview2, undoReview2Patches: undoReview2Patches, renderTrapAndLong: renderTrapAndLong, renderAiCombo: renderAiCombo,
       designRecoNow: designRecoNow, renderDesignReco: renderDesignReco, selectDesignReco: selectDesignReco,
       setDesignPurpose: setDesignPurpose, designPurposeNow: designPurposeNow,
+      guardApply: guardApply, renderFinalGuardNow: renderFinalGuardNow, guardEditAt: guardEditAt, addGuardSupplement: addGuardSupplement, guardApplyClean: guardApplyClean, guardViewNow: guardViewNow,
       recoFor: recoFor, handleCopyOpen: handleCopyOpen, openAIWindow: openAIWindow, handleClipPaste: handleClipPaste, handleContinueCopy: handleContinueCopy,
       toggleEditMode: toggleEditMode, finishEditMode: finishEditMode, undoLastEdit: undoLastEdit, toggleExamMode: toggleExamMode,
       getAtPath: getAtPath, setAtPath: setAtPath, readEditableText: readEditableText, pathTokens: pathTokens,

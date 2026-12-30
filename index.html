@@ -375,6 +375,8 @@
         <div><span class="kicker">STEP 7 · 완성!</span><h2 id="h-step7">노트가 완성됐어요 🎉</h2></div>
         <div class="done-badges" id="doneBadges"></div>
       </div>
+      <!-- 완성 자동 검수 (Final Quality Guard · note_guard.js) -->
+      <div class="final-guard" id="finalGuard" hidden></div>
       <div class="design-switch" id="designSwitch" role="tablist" aria-label="디자인 실시간 전환">
         <button type="button" class="ds-btn" data-design="goodnote">① 굿노트 모눈종이</button>
         <button type="button" class="ds-btn" data-design="textbook">② 깔끔 교과서 요약</button>
@@ -565,6 +567,7 @@
 <script src="render.js"></script>
 <script src="note_ops.js"></script>
 <script src="trap_check.js"></script>
+<script src="note_guard.js"></script>
 <script src="ai_reco.js"></script>
 <script src="pdf_import.js"></script>
 <script src="app.js"></script>

@@ -252,7 +252,7 @@
               : (o.explain ? '<span class="ox-ex"' + ep(op + '.explain') + '>→ ' + fmtText(o.explain) + '</span>' : '')) + '</span>' +
             (exam
               ? '<span class="ox-ans ox-blank" data-blank="1" aria-label="정답 가림">[ O / X ]</span>'
-              : '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span>') + '</li>';
+              : '<span class="ox-ans ans-' + ans + '"' + ep(op + '.answer') + '>' + ans.toUpperCase() + '</span>') + '</li>';
         }).join('') + '</ol></div>';
     }
     if (list.length) {
@@ -411,7 +411,7 @@
               : (o.explain ? '<span class="ox-ex"' + ep(op + '.explain') + '>→ ' + fmtText(o.explain) + '</span>' : '')) + '</span>' +
             (exam
               ? '<span class="ox-ans ox-blank" data-blank="1" aria-label="정답 가림">[ O / X ]</span>'
-              : '<span class="ox-ans ans-' + ans + '">' + ans.toUpperCase() + '</span>') + '</li>';
+              : '<span class="ox-ans ans-' + ans + '"' + ep(op + '.answer') + '>' + ans.toUpperCase() + '</span>') + '</li>';
         }).join('') + '</ol></div>';
     }
     if (list.length) {
